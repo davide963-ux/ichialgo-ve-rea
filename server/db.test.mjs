@@ -35,6 +35,7 @@ import {
   resetClient,
   setDriver,
   signalStats,
+  lastRun,
   startRun,
 } from './db.mjs';
 
@@ -322,7 +323,7 @@ run('db.mjs against PostgreSQL', () => {
   });
 
   it('records a scanner run from start to finish', async () => {
-    const id = await startRun(env);
+    const id = await startRun({ source: 'token' }, env);
     expect(id).toBeTruthy();
     await finishRun(id, { ok: true, scanned: 7, recorded: 2, resolved: 1, errors: [], detail: { a: 1 } }, env);
     const [r] = await pool.query('select * from scanner_runs where id = $1', [id]).then((x) => x.rows);
@@ -330,6 +331,67 @@ run('db.mjs against PostgreSQL', () => {
     expect(r.scanned).toBe(7);
     expect(r.finished_at).toBeTruthy();
     expect(r.detail).toEqual({ a: 1 });
+    expect(r.source).toBe('token');
+  });
+
+  /**
+   * The source is nullable on purpose: a run whose trigger was not recorded
+   * must not be stored as a measured one. See 0009_scan_source.sql.
+   */
+  it('stores an unnamed trigger as NULL rather than inventing one', async () => {
+    const id = await startRun({}, env);
+    const [r] = await pool.query('select source from scanner_runs where id = $1', [id]).then((x) => x.rows);
+    expect(r.source).toBeNull();
+  });
+
+  describe('lastRun — the heartbeat the staleness indicator reads', () => {
+    it('is null when the scanner has never run', async () => {
+      expect(await lastRun(env)).toBeNull();
+    });
+
+    it('returns the newest run, not the newest SUCCESSFUL one', async () => {
+      // This is load-bearing. A recent run that failed and a trigger that
+      // stopped firing are different repairs, so the read must not skip
+      // past a failure to find the last good scan — that would make a
+      // broken scanner look exactly like a dead cron.
+      const old = await startRun({ source: 'oidc' }, env);
+      await finishRun(old, { ok: true, scanned: 7, recorded: 1, resolved: 0, errors: [] }, env);
+      const newer = await startRun({ source: 'token' }, env);
+      await finishRun(
+        newer,
+        { ok: false, scanned: 7, recorded: 0, resolved: 0, errors: ['EUR/USD: feed down', 'USD/JPY: feed down'] },
+        env,
+      );
+
+      const got = await lastRun(env);
+      expect(got.id).toBe(String(newer));
+      expect(got.ok).toBe(false);
+      expect(got.source).toBe('token');
+      expect(got.errorCount).toBe(2);
+    });
+
+    it('reports an in-flight run with a null finishedAt', async () => {
+      // Started, not yet finished. The client distinguishes "running now"
+      // from "died mid-run" by the age of it, so the null has to survive.
+      await startRun({ source: 'token' }, env);
+      const got = await lastRun(env);
+      expect(got.finishedAt).toBeNull();
+      expect(got.ok).toBeNull();
+    });
+
+    it('returns timestamps in seconds, like every other read here', async () => {
+      const id = await startRun({ source: 'token' }, env);
+      await finishRun(id, { ok: true, scanned: 7, recorded: 0, resolved: 0, errors: [] }, env);
+      const got = await lastRun(env);
+      // Seconds, not milliseconds: within a minute of the test's own clock.
+      expect(Math.abs(got.startedAt - Math.floor(Date.now() / 1000))).toBeLessThan(60);
+    });
+
+    it('counts no errors as zero, not null', async () => {
+      const id = await startRun({ source: 'oidc' }, env);
+      await finishRun(id, { ok: true, scanned: 7, recorded: 0, resolved: 0, errors: [] }, env);
+      expect((await lastRun(env)).errorCount).toBe(0);
+    });
   });
 
   it('does nothing, rather than throwing, for an empty batch or a null run', async () => {

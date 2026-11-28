@@ -483,10 +483,66 @@ export async function signalStats(env = process.env, strategies = STRATEGIES) {
 
 // ── run log ───────────────────────────────────────────────────────────────
 
-export async function startRun(env = process.env) {
+/**
+ * Open a run row and return its id.
+ *
+ * `source` names the trigger that asked for this scan — the value
+ * authoriseScan resolved, so 'oidc' is the scheduled GitHub workflow and
+ * 'token' is anything holding SCANNER_TOKEN (an external cron service, or a
+ * person with curl). It is recorded because the endpoint now has two
+ * triggers on purpose and "is the scanner running often enough?" cannot be
+ * answered without knowing which of them is delivering. See
+ * db/migrations/0009_scan_source.sql.
+ *
+ * A missing source is stored as NULL rather than as 'unknown': a run whose
+ * trigger genuinely was not recorded must not read as a measured one.
+ */
+export async function startRun({ source = null } = {}, env = process.env) {
   const q = sql(env);
-  const [row] = await q`insert into scanner_runs default values returning id`;
+  const [row] = await q`
+    insert into scanner_runs (source) values (${source ?? null}) returning id`;
   return row?.id ?? null;
+}
+
+/**
+ * The most recent run, finished or not, or null if the scanner has never run.
+ *
+ * WHY THE LATEST RUN AND NOT THE LATEST *SUCCESSFUL* ONE
+ * ─────────────────────────────────────────────────────
+ * This feeds the staleness indicator, whose question is "did the scanner
+ * run?" — a run that started and failed still answers it, and answers it
+ * differently from no run at all. `ok` comes back alongside so the caller
+ * can tell those two apart: a recent run with ok=false means the trigger is
+ * firing and the scan is broken, which is a different repair from a trigger
+ * that stopped firing. Collapsing them into one "last good scan" timestamp
+ * would make a broken scanner look exactly like a dead cron.
+ *
+ * Unlike the signal reads this has no strategy filter, because a run is not
+ * attributable to a strategy — it scans whatever the scanner is configured
+ * to scan at the time.
+ */
+export async function lastRun(env = process.env) {
+  const q = sql(env);
+  const [row] = await q`
+    select id, started_at, finished_at, ok, scanned, recorded, resolved, source,
+           array_length(errors, 1) as error_count
+    from scanner_runs
+    order by started_at desc
+    limit 1`;
+  if (!row) return null;
+  return {
+    id: String(row.id),
+    // Seconds, like every other timestamp this API returns, so the client
+    // has one unit to deal with rather than two.
+    startedAt: Math.floor(new Date(row.started_at).getTime() / 1000),
+    finishedAt: row.finished_at === null ? null : Math.floor(new Date(row.finished_at).getTime() / 1000),
+    ok: row.ok === null ? null : Boolean(row.ok),
+    scanned: Number(row.scanned ?? 0),
+    recorded: Number(row.recorded ?? 0),
+    resolved: Number(row.resolved ?? 0),
+    source: row.source === null || row.source === undefined ? null : String(row.source),
+    errorCount: Number(row.error_count ?? 0),
+  };
 }
 
 export async function finishRun(id, { ok, scanned, recorded, resolved, errors, detail }, env = process.env) {

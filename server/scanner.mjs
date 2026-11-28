@@ -407,11 +407,19 @@ export function resolveOpenTrade(trade, candles) {
   return null;
 }
 
-/** One pass: record what is new, resolve what is running. */
-export async function runScan({ env = process.env, now = Date.now(), signal } = {}) {
+/**
+ * One pass: record what is new, resolve what is running.
+ *
+ * `source` is the trigger that asked for this scan, as authoriseScan
+ * resolved it ('oidc' for the scheduled workflow, 'token' for an external
+ * cron or curl). It is recorded on the run row and used for nothing else —
+ * the scan itself is identical whoever asked for it, which is the property
+ * that makes running two triggers against this endpoint safe.
+ */
+export async function runScan({ env = process.env, now = Date.now(), signal, source = null } = {}) {
   const cfg = scannerConfig(env);
   const barSeconds = TIMEFRAME_SECONDS[cfg.timeframe];
-  const runId = await startRun(env);
+  const runId = await startRun({ source }, env);
 
   const errors = [];
   const perPair = {};

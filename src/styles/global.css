@@ -20,6 +20,12 @@
   --faint: #4d5d56;
 
   --red: #f0616d;
+  /* Amber: "this is not wrong yet, but it is not right either" — an overdue
+     scan, not a failed one. Already referenced further down via an inline
+     fallback, which rendered but could not be restyled from one place. */
+  --warn: #e0b341;
+  --warn-soft: rgba(224, 179, 65, 0.1);
+  --warn-glow: rgba(224, 179, 65, 0.18);
   /* EMA50 overlay — matches EMA_COLOR in CandlestickChart.tsx */
   --ema: #e9b949;
   --ema-line: rgba(233, 185, 73, 0.35);
@@ -1641,6 +1647,39 @@ select.input {
   border-color: var(--green);
 }
 
+/* An overdue scan outranks the running count in the pill's colouring: if
+   the scanner is behind then the count itself may be out of date, and a
+   confident green pill over a stale number is the exact lie this indicator
+   exists to prevent. Declared after .live so it wins on equal specificity. */
+.active-pill.warn {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.active-pill.warn:hover,
+.active-pill.warn[aria-expanded='true'] {
+  color: var(--warn);
+  border-color: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-glow);
+}
+
+/* A glyph, not a colour alone: the difference between the healthy and the
+   overdue pill must survive a colour-blind reader and a greyscale screen. */
+.active-warn-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--bg);
+  background: var(--warn);
+  border-radius: 50%;
+}
+
 .active-dot {
   width: 7px;
   height: 7px;
@@ -1679,6 +1718,22 @@ select.input {
   padding: 2px 6px 8px;
   font-size: 13px;
   border-bottom: 1px solid var(--line);
+}
+
+/* The scanner's own freshness, above the list it qualifies. */
+.active-heartbeat {
+  margin: 8px 6px 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.active-heartbeat.warn {
+  padding: 6px 8px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-md);
 }
 
 .active-empty {

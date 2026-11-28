@@ -55,7 +55,10 @@ export default async function handler(req, res) {
   }
 
   try {
-    const summary = await runScan({});
+    // `allowed.via` is the trigger's identity, recorded on the run row so
+    // the two triggers this endpoint deliberately has can be told apart
+    // afterwards. See db/migrations/0009_scan_source.sql.
+    const summary = await runScan({ source: allowed.via });
     // A run where every pair failed is a failure, even though the route
     // itself worked — the trigger should be able to see that without parsing
     // the body, so it gets a 502.

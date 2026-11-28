@@ -1073,11 +1073,108 @@ strategy is evaluated on 30-minute bars, so that is useless. GitHub Actions
 schedules are free and unlimited on a public repository and go down to five
 minutes (`.github/workflows/scan.yml`).
 
-Nothing depends on the trigger being punctual. Every run re-reads the last
-`SCAN_LOOKBACK_BARS` closed bars (four by default — two hours on 30M), and the
+No signal is *lost* to a late trigger. Every run re-reads the last
+`SCAN_LOOKBACK_BARS` closed bars (48 by default — 24 hours on 30M), and the
 signal id is deterministic (`strategy|symbol|timeframe|barTime`) with
 `ON CONFLICT DO NOTHING`, so a late run catches up and a repeated run writes
 nothing twice.
+
+That protects the record. It does not make a late signal tradeable — see
+below.
+
+### The schedule is late, and the site now says so
+
+GitHub queues scheduled workflow runs at low priority and drops them under
+load. Measured over the first 81 hours of real scheduling here: **12 runs, one
+every 7.4 hours on average, the widest gap 9.4 hours** — against a `*/15`
+cron. The lookback window means nothing is missing from the history, but a
+signal written six hours after its bar closed is a historical note, not a
+trade: the entry price in that row is a price that has been and gone.
+
+So there are two triggers, and one indicator.
+
+```mermaid
+flowchart TD
+    A["GitHub Actions · */15<br/>delivers every ~7.4 h"] -->|"OIDC token"| C["POST /api/scan"]
+    B["External cron · */15<br/>delivers on time"] -->|"SCANNER_TOKEN"| C
+    C --> D["authoriseScan()<br/>→ 'oidc' | 'token'"]
+    D --> E["runScan({ source })"]
+    E --> F[("scanner_runs<br/>started_at, ok, source")]
+    F -->|"GET /api/signals?open=1"| G["scanHealth()"]
+    G --> H["header pill<br/>green · amber · red"]
+```
+
+Both triggers hit the same endpoint, and running both is safe *by
+construction*, not by luck: the scan is identical whoever asked for it, the
+signal id is deterministic, and the insert is `ON CONFLICT DO NOTHING`. Two
+triggers firing a second apart produce one signal and two run rows.
+
+**Adding the external trigger.** `SCANNER_TOKEN` is already supported by
+`server/scanAuth.mjs` — checked before OIDC, compared in constant time — so
+this is configuration, not code. Any cron service that can POST with a header
+will do (cron-job.org, Upstash QStash, an always-on box with crontab):
+
+| Field | Value |
+| --- | --- |
+| Method | `POST` |
+| URL | `https://www.ichialgo.world/api/scan` |
+| Header | `Authorization: Bearer <SCANNER_TOKEN>` |
+| Schedule | every 15 minutes |
+
+Point it at **`www.`**, not the apex. `ichialgo.world` is a 308 redirect, and
+curl drops the `Authorization` header when a redirect crosses hosts — so the
+token would be silently stripped and the scan would come back 401 instead of
+308, which is a much harder failure to read.
+
+The Actions schedule stays as the free backstop. Keeping it costs nothing and
+covers the cron service having an outage.
+
+**The indicator.** A scanner that stops is invisible: no new signals, no
+error, and a site that looks exactly like a quiet market. That is the worst
+failure a signal product can have, because it is indistinguishable from
+success, so nobody goes looking. `scanner_runs` has recorded every run since
+migration 0001; nothing read it back until the header card did.
+
+`src/lib/scanHealth.ts` turns the newest run into a verdict:
+
+| Verdict | When | Shown as |
+| --- | --- | --- |
+| `fresh` | last run < 45 min ago | green |
+| `late` | 45 min – 3 h | amber, "overdue" |
+| `stale` | > 3 h | amber, "the trigger has stopped" |
+| `failing` | last run errored, or started > 15 min ago and never finished | amber, with the error count |
+| `closed` | outside Sun 22:00 – Fri 22:00 UTC | grey, no warning |
+| `never` | the run log is empty and the market is open | amber |
+| `unknown` | no heartbeat in the response | nothing at all |
+
+Three of those rows are the careful ones:
+
+- **`failing` outranks `stale`, and outranks the market being shut.** A
+  trigger that fires every 15 minutes into a scan that errors every time is a
+  different repair from a trigger that has stopped. Reporting the gap would
+  send you to look at the cron, which is the part that works. And a scan that
+  broke on Friday is still broken on Saturday.
+- **`unknown` renders nothing.** A deployment from before this feature sends
+  no `lastScan` field, and inferring "never run" from a missing field would
+  paint a red warning on a perfectly healthy deploy. `undefined` (no field)
+  and `null` (field present, table empty) are kept apart end to end.
+- **`stale` at 3 hours is shorter than Actions alone delivers.** That is
+  deliberate. With Actions as the only trigger the pill sits amber most of the
+  day — not a miscalibration, but the 7.4-hour measurement finally on screen
+  instead of buried in a workflow comment. It should go green when the
+  external cron is connected, and that is the cheapest possible test of
+  whether the cron is actually working.
+
+The verdict is computed in the browser from a timestamp, never sent by the
+server as a boolean: a server-computed `stale: true` would be frozen into the
+15-second response cache and into any CDN copy — a verdict with a shelf life
+shorter than the thing caching it.
+
+`scanner_runs.source` (migration 0009) records which trigger ran each scan,
+because with two triggers on one endpoint "is it running often enough?"
+becomes "which one is delivering, and how often?", and that is not answerable
+without it. It is nullable with no default: a run whose trigger was not
+recorded must not read as a measured one.
 
 ### Setting it up
 

@@ -24,15 +24,26 @@
 # every 7.4 hours on average, the widest gap 9.4 hours.
 #
 # The cron is left at */15 because the extra firings are free whenever GitHub
-# does deliver them. What makes the gaps harmless is the SCANNER, not the
-# schedule: every run reconsiders the last SCAN_LOOKBACK_BARS closed bars —
-# 48 by default, 24 hours on 30M, sized past the worst observed gap — and the
-# signal id is deterministic, so a late run catches up and a repeated bar
-# writes nothing twice.
+# does deliver them. What keeps the gaps from losing a signal is the SCANNER,
+# not the schedule: every run reconsiders the last SCAN_LOOKBACK_BARS closed
+# bars — 48 by default, 24 hours on 30M, sized past the worst observed gap —
+# and the signal id is deterministic, so a late run catches up and a repeated
+# bar writes nothing twice.
 #
-# If you need tighter timing than this, the schedule is the wrong lever: an
-# external cron service that actually fires on time, POSTing to the same
-# endpoint, would need nothing changed on the Vercel side except a token.
+# THIS WORKFLOW IS THE BACKSTOP, NOT THE PRIMARY TRIGGER
+# ──────────────────────────────────────────────────────
+# Nothing is lost to a 7-hour gap, but nothing is tradeable either: a signal
+# written six hours after its bar closed quotes an entry price that has been
+# and gone. So the punctual trigger is an external cron service POSTing to the
+# same endpoint with SCANNER_TOKEN, and this workflow stays as the free cover
+# for that service having an outage.
+#
+# Running both is safe by construction rather than by luck: the scan is
+# identical whoever asked for it, the signal id is deterministic and the
+# insert is ON CONFLICT DO NOTHING, so two triggers firing a second apart
+# produce one signal and two run rows. Which trigger ran a given scan is
+# recorded in scanner_runs.source, and the header card on the site shows
+# whether ANY of them is still delivering — see src/lib/scanHealth.ts.
 #
 # ⚠️  GitHub disables scheduled workflows on a repository with no commits for
 #     60 days, and emails the owner first. If signals stop appearing, check

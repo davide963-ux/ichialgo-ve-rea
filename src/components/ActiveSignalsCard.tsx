@@ -5,6 +5,7 @@ import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
 import { useNow } from '../hooks/useNow';
 import { pairToSlug } from '../config/pairs';
+import { SCAN_SOURCE_LABEL, scanHealth } from '../lib/scanHealth';
 
 /**
  * What is running right now, in the header, on every page.
@@ -25,9 +26,17 @@ import { pairToSlug } from '../config/pairs';
  * It does disappear when there is no database at all, because then there is
  * no question being answered, and when the first poll has not landed yet, so
  * the header does not flash a zero that is really "don't know".
+ *
+ * THE COUNT ALONE CAN LIE, SO THE HEARTBEAT IS HERE TOO
+ * ────────────────────────────────────────────────────
+ * "0 active" is true both when the market is quiet and when nothing has
+ * looked for a signal since Tuesday. Those read identically from the count,
+ * and the second is a broken product. So the pill carries the scanner's own
+ * freshness as well: amber when the scan is overdue, and the reason in the
+ * panel. See lib/scanHealth.ts for what counts as overdue and why.
  */
 export function ActiveSignalsCard() {
-  const { signals, configured } = useActiveSignals();
+  const { signals, configured, lastScan } = useActiveSignals();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -53,6 +62,7 @@ export function ActiveSignalsCard() {
   if (!configured || signals === null) return null;
 
   const count = signals.length;
+  const health = scanHealth(lastScan, now);
 
   const go = (s: ActiveSignal) => {
     setOpen(false);
@@ -63,17 +73,30 @@ export function ActiveSignalsCard() {
     <div className="active-card" ref={box}>
       <button
         type="button"
-        className={`active-pill${count > 0 ? ' live' : ''}`}
+        className={`active-pill${count > 0 ? ' live' : ''}${health.warn ? ' warn' : ''}`}
         aria-expanded={open}
         aria-haspopup="true"
         onClick={() => setOpen((o) => !o)}
+        /**
+         * The warning takes the tooltip when there is one. A reader hovering
+         * an amber pill is asking what the amber means, not how many trades
+         * are running — the count is already legible beside the cursor.
+         */
         title={
-          count === 0
-            ? 'Nothing is running. A signal opens one trade per pair.'
-            : `${count} trade${count === 1 ? '' : 's'} running`
+          health.warn
+            ? `${health.message} The count below may be out of date.`
+            : count === 0
+              ? 'Nothing is running. A signal opens one trade per pair.'
+              : `${count} trade${count === 1 ? '' : 's'} running`
         }
       >
-        <span className="active-dot" aria-hidden="true" />
+        {health.warn ? (
+          <span className="active-warn-mark" aria-hidden="true">
+            !
+          </span>
+        ) : (
+          <span className="active-dot" aria-hidden="true" />
+        )}
         <span className="active-count">{count}</span>
         <span className="active-word">active</span>
       </button>
@@ -84,6 +107,22 @@ export function ActiveSignalsCard() {
             <strong>Active signals</strong>
             <span className="muted">one trade per pair</span>
           </div>
+
+          {/*
+            The heartbeat sits above the list, not below it: if the scanner
+            is stale then everything under this line is suspect, and a
+            caveat printed after the thing it qualifies is a caveat read
+            too late. 'unknown' renders nothing — an older deployment that
+            cannot answer should not be made to look broken.
+          */}
+          {health.verdict !== 'unknown' && (
+            <p className={`active-heartbeat${health.warn ? ' warn' : ''}`}>
+              {health.message}
+              {lastScan?.source && SCAN_SOURCE_LABEL[lastScan.source] && (
+                <span className="muted"> · {SCAN_SOURCE_LABEL[lastScan.source]}</span>
+              )}
+            </p>
+          )}
 
           {count === 0 ? (
             <p className="active-empty muted">

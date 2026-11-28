@@ -4,7 +4,7 @@
  *   ?limit=200          how many rows, capped at 1000
  *   ?symbol=EUR/USD     one pair, or omit for all
  *   ?stats=1            per-pair totals instead of rows
- *   ?open=1             only the trades still running
+ *   ?open=1             the trades still running, plus the scanner heartbeat
  *
  * Read-only and unauthenticated, like the rest of the app's data routes: it
  * serves this project's own observations about public price data, and the
@@ -14,7 +14,7 @@
  * `configured: false` rather than an error, so the page can say "no history
  * yet" instead of showing a failure for a feature that simply is not set up.
  */
-import { isConfigured, openTrades, recentSignals, signalStats } from '../server/db.mjs';
+import { isConfigured, lastRun, openTrades, recentSignals, signalStats } from '../server/db.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -48,7 +48,20 @@ export default async function handler(req, res) {
      * enough to poll without thinking about it.
      */
     if (url.searchParams.get('open')) {
-      return send(res, 200, { configured: true, open: await openTrades() }, 15);
+      /**
+       * The run log rides along with the open trades, in the same response,
+       * because the card needs both to say anything honest. "Nothing is
+       * running" and "nothing has been LOOKED for since Tuesday" render
+       * identically from the trades alone, and the second one is the failure
+       * that matters — a dead trigger is indistinguishable from a quiet
+       * market unless the heartbeat is on screen beside the count.
+       *
+       * Two queries per poll instead of one, both trivial and both behind
+       * the same 15s cache. Asking for them separately would mean a second
+       * poll on every page for a value that changes at the same moment.
+       */
+      const [open, run] = await Promise.all([openTrades(), lastRun()]);
+      return send(res, 200, { configured: true, open, lastScan: run }, 15);
     }
     if (url.searchParams.get('stats')) {
       return send(res, 200, { configured: true, stats: await signalStats() }, 30);

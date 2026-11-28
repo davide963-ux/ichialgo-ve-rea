@@ -14,6 +14,7 @@
  * answer and the card hides itself until there is something to show.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { LastScan } from '../lib/scanHealth';
 
 /** A trade still in the market, as the API returns it. */
 export interface ActiveSignal {
@@ -37,6 +38,22 @@ export interface ActiveState {
   signals: ActiveSignal[] | null;
   /** False when no database is attached: the card then renders nothing. */
   configured: boolean;
+  /**
+   * The scanner's last run.
+   *
+   * THREE STATES, ALL DIFFERENT, NONE COLLAPSIBLE
+   * ─────────────────────────────────────────────
+   *   undefined — no heartbeat in the response. Either nothing has been
+   *               fetched yet, or this is a deployment from before the run
+   *               log was read back. Not a fault.
+   *   null      — the field was there and the table is empty: the scanner
+   *               genuinely has never run.
+   *   LastScan  — it ran, and this is when and how it went.
+   *
+   * Flattening undefined into null would make every older deployment, and
+   * the first second of every page load, claim the scanner is dead.
+   */
+  lastScan: LastScan | null | undefined;
   reload: () => void;
 }
 
@@ -68,6 +85,30 @@ export const toActiveSignal = (r: Record<string, unknown>): ActiveSignal => ({
 });
 
 /**
+ * Exported for its own test, and defensive for the same reason
+ * `toActiveSignal` is: these fields are coerced server-side in `lastRun`,
+ * but a number arriving as a string would make `startedAt` NaN, and NaN
+ * compares false against every threshold — which would read as 'fresh'.
+ * A heartbeat that fails safe by claiming health is worse than none.
+ */
+export const toLastScan = (r: Record<string, unknown>): LastScan => {
+  const num = (v: unknown, fallback = 0): number => {
+    const x = Number(v);
+    return Number.isFinite(x) ? x : fallback;
+  };
+  return {
+    startedAt: num(r.startedAt),
+    finishedAt: r.finishedAt === null || r.finishedAt === undefined ? null : num(r.finishedAt),
+    ok: r.ok === null || r.ok === undefined ? null : Boolean(r.ok),
+    scanned: num(r.scanned),
+    recorded: num(r.recorded),
+    resolved: num(r.resolved),
+    source: r.source === null || r.source === undefined ? null : String(r.source),
+    errorCount: num(r.errorCount),
+  };
+};
+
+/**
  * `everyMs` is 60s rather than something eager. A 30M bar closes twice an
  * hour and the scanner runs on GitHub's schedule, which is late and
  * irregular — so a faster poll would be asking a question whose answer
@@ -76,16 +117,30 @@ export const toActiveSignal = (r: Record<string, unknown>): ActiveSignal => ({
 export function useActiveSignals(everyMs = 60_000): ActiveState {
   const [signals, setSignals] = useState<ActiveSignal[] | null>(null);
   const [configured, setConfigured] = useState(true);
+  const [lastScan, setLastScan] = useState<LastScan | null | undefined>(undefined);
   const alive = useRef(true);
 
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/signals?open=1', { headers: { accept: 'application/json' } });
       if (!res.ok) return; // keep the last good answer
-      const body = (await res.json()) as { configured?: boolean; open?: Record<string, unknown>[] };
+      const body = (await res.json()) as {
+        configured?: boolean;
+        open?: Record<string, unknown>[];
+        lastScan?: Record<string, unknown> | null;
+      };
       if (!alive.current) return;
       setConfigured(body.configured !== false);
       if (Array.isArray(body.open)) setSignals(body.open.map(toActiveSignal));
+      /**
+       * `in` rather than a truthiness check, so a response that carries
+       * `lastScan: null` (new deployment, empty run log) is distinguishable
+       * from one that carries no such key at all (older deployment). The
+       * first is a real answer worth showing; the second must stay quiet.
+       */
+      if ('lastScan' in body) {
+        setLastScan(body.lastScan ? toLastScan(body.lastScan) : null);
+      }
     } catch {
       // Ambient chrome: a dropped poll is not worth telling anyone about.
     }
@@ -109,5 +164,5 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
     };
   }, [load, everyMs]);
 
-  return { signals, configured, reload: load };
+  return { signals, configured, lastScan, reload: load };
 }
