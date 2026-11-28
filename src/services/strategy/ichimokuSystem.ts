@@ -358,6 +358,25 @@ export function analyseIchimoku(
     const short = f.side === 'below';
     const clear = long || short;
 
+    /**
+     * ── before the cutoff: indicators only ────────────────────────────
+     *
+     * These bars are real and their Ichimoku lines matter — the cloud at
+     * Monday's open is drawn from them. What they must not do is open a
+     * trade, or the first day of a restarted history arrives already
+     * holding a position from before it started.
+     *
+     * `prevSide` still advances, and here that is the POINT rather than a
+     * subtlety: a cloud break that happened before the cutoff is not ours
+     * to take afterwards. Leaving it stale would report Friday's break as
+     * Monday's.
+     */
+    if (config.tradeFrom !== null && f.bar.time < config.tradeFrom) {
+      prevSide = f.side;
+      if (last) level = levelAt(f, symbol, timeframe, detectedAt, clear, long, null, null);
+      continue;
+    }
+
     // ── a position in progress holds the pair ────────────────────────────
     // Checked before anything else, because while a trade is running there
     // is nothing to arm and nothing to confirm: the next thing that happens

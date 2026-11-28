@@ -567,3 +567,91 @@ describe('one trade per pair', () => {
     expect(mean(stops.pullback)).toBeLessThan(mean(stops.breakout));
   });
 });
+
+/**
+ * THE CUTOFF: bars before it are history, not opportunities.
+ *
+ * The stored signals were wiped so the history could restart with nothing
+ * open. That restart is only real if the detector stops re-deriving trades
+ * from bars that predate it — otherwise the next run hands back a position
+ * opened last week and the pair starts the new history already busy.
+ *
+ * The bars are still needed: Ichimoku at the cutoff is drawn from the 78
+ * before it. So they feed the indicators and nothing else.
+ */
+describe('the trade-from cutoff', () => {
+  const candles = parseCsv(eurusd);
+  const all = analyseIchimoku(candles, 'EUR/USD', '1H', ICHIMOKU, 0);
+
+  /** Two thirds of the way in, so there is plenty on both sides. */
+  const cut = candles[Math.floor(candles.length * 0.66)]!.time;
+  const after = analyseIchimoku(candles, 'EUR/USD', '1H', { ...ICHIMOKU, tradeFrom: cut }, 0);
+
+  it('produces nothing before it', () => {
+    expect(after.signals.length).toBeGreaterThan(20);
+    for (const s of after.signals) {
+      expect(s.barTime, `${s.id} predates the cutoff`).toBeGreaterThanOrEqual(cut);
+    }
+  });
+
+  /**
+   * And nothing is holding the pair when it opens. This is the whole point:
+   * the uncut run has a trade running across the cutoff on most samples, and
+   * the cut run must not inherit it.
+   */
+  it('starts with the pair free, not holding a trade from before', () => {
+    const first = after.signals[0]!;
+    const index = new Map(candles.map((c, i) => [c.time, i]));
+
+    // The first signal of the cut run can only have been armed from bars at
+    // or after the cutoff, so nothing before it can have reserved the pair.
+    expect(index.get(first.barTime)!).toBeGreaterThanOrEqual(index.get(cut)!);
+
+    // A run that began AT the cutoff with no history at all would agree
+    // about the pair being free; it cannot agree about the lines, which is
+    // why the bars are still fed in.
+    expect(after.ichimoku.kijun[index.get(cut)!]).not.toBeNull();
+  });
+
+  /**
+   * A cloud break that happened before the cutoff is not ours to take
+   * afterwards. If `prevSide` were left stale the first bar after the cutoff
+   * would compare against a side from before it and report a transition that
+   * did not happen on that bar.
+   */
+  it('never reports a break that happened before it as one after it', () => {
+    const ctx = ichimokuContext(candles, 'EUR/USD', ICHIMOKU.rangePeriod);
+    const index = new Map(candles.map((c, i) => [c.time, i]));
+
+    for (const s of after.signals.filter((x) => x.entryType === 'breakout')) {
+      const i = index.get(s.barTime)!;
+      const detail = s.checks.find((c) => c.label.startsWith('Price broke'))!.detail;
+      const barsAgo = /^(\d+) bars? ago/.exec(detail)?.[1];
+      const at = barsAgo === undefined ? i : i - Number(barsAgo);
+      expect(candles[at]!.time, `${s.id} broke before the cutoff`).toBeGreaterThanOrEqual(cut);
+      // And it really was a transition on that bar.
+      expect(ctx.at(at)!.side).not.toBe(ctx.at(at - 1)!.side);
+    }
+  });
+
+  /** Off by default, so the backtest and every measurement are unaffected. */
+  it('is off unless asked for', () => {
+    expect(ICHIMOKU.tradeFrom).toBeNull();
+    expect(analyseIchimoku(candles, 'EUR/USD', '1H', ICHIMOKU, 0).signals).toEqual(all.signals);
+  });
+
+  /** A cutoff past the end of the data yields nothing, rather than throwing. */
+  it('produces nothing at all when it is in the future', () => {
+    const future = analyseIchimoku(
+      candles,
+      'EUR/USD',
+      '1H',
+      { ...ICHIMOKU, tradeFrom: candles.at(-1)!.time + 86_400 },
+      0,
+    );
+    expect(future.signals).toEqual([]);
+    expect(future.reason).toBe('ok');
+    expect(future.level, 'the pair is still watchable, just not tradeable').not.toBeNull();
+    expect(future.level!.openTrade).toBeNull();
+  });
+});

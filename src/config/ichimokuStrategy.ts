@@ -147,6 +147,22 @@ export interface IchimokuConfig {
    * would have survived.
    */
   breakEvenLockPips: number;
+  /**
+   * Bars opening before this UNIX second feed the indicators but never open
+   * a trade. Null means no cutoff, which is the default and what the
+   * backtest uses.
+   *
+   * NOT A STRATEGY RULE — an operational one. It exists so a restarted
+   * history actually starts where it says it does. Without it, a detector
+   * handed 300 bars re-derives the whole window: a trade it would have
+   * opened on Friday is still "running" on Monday and holds the pair, so
+   * the first day of a clean history inherits a position nobody took.
+   *
+   * It has to reach the DETECTOR rather than just filter what gets written,
+   * for exactly that reason. Filtering the output would leave the phantom
+   * position in place and simply hide it.
+   */
+  tradeFrom: number | null;
 }
 
 export const ICHIMOKU: IchimokuConfig = {
@@ -160,6 +176,7 @@ export const ICHIMOKU: IchimokuConfig = {
   rangePeriod: 26,
   breakEvenAtPips: 10,
   breakEvenLockPips: 1,
+  tradeFrom: null,
 };
 
 /**

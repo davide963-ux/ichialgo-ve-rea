@@ -126,6 +126,41 @@ describe('signalRow', () => {
  * runs 7.4 hours apart on average over 81 hours, worst gap 9.4 hours. A
  * window smaller than that leaves closed bars nobody ever looks at.
  */
+/**
+ * The cutoff that makes the restarted history real.
+ *
+ * The stored signals were wiped so nothing would be open on the Monday the
+ * history restarts. Without a cutoff the very next scan re-derives its whole
+ * 300-bar window and re-opens trades from bars that predate the wipe, which
+ * is the state the wipe was asked to clear.
+ */
+describe('scannerConfig signalsFrom', () => {
+  it('defaults to the Monday the history restarts on', () => {
+    const { signalsFrom } = scannerConfig({});
+    expect(new Date(signalsFrom * 1000).toISOString()).toBe('2026-11-30T00:00:00.000Z');
+    // A Monday, which is the whole claim the constant is making.
+    expect(new Date(signalsFrom * 1000).getUTCDay()).toBe(1);
+  });
+
+  it('can be moved without a code change', () => {
+    const { signalsFrom } = scannerConfig({ SCAN_SIGNALS_FROM: '2027-01-04T00:00:00Z' });
+    expect(new Date(signalsFrom * 1000).toISOString()).toBe('2027-01-04T00:00:00.000Z');
+  });
+
+  it('can be switched off deliberately', () => {
+    expect(scannerConfig({ SCAN_SIGNALS_FROM: 'none' }).signalsFrom).toBeNull();
+    expect(scannerConfig({ SCAN_SIGNALS_FROM: '' }).signalsFrom).toBeNull();
+  });
+
+  /**
+   * A typo must not silently become 1970, which would lift the cutoff and
+   * look exactly like it was working.
+   */
+  it('ignores a value it cannot parse rather than reading it as the epoch', () => {
+    expect(scannerConfig({ SCAN_SIGNALS_FROM: 'next monday please' }).signalsFrom).toBeNull();
+  });
+});
+
 describe('scannerConfig lookback', () => {
   const WORST_OBSERVED_GAP_HOURS = 9.4;
 

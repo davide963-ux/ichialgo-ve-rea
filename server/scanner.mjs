@@ -60,6 +60,7 @@
  */
 import {
   analyseIchimoku,
+  ICHIMOKU,
   minBars,
   PAIRS,
   STRATEGY_CONFIG,
@@ -116,6 +117,29 @@ export function scannerConfig(env = process.env) {
      * 300 fetched cannot be recovered whatever the lookback says.
      */
     lookbackBars: Math.max(1, Number(env.SCAN_LOOKBACK_BARS ?? 48) || 48),
+    /**
+     * Bars opening before this are indicator history and nothing else: no
+     * signal is produced from them and no position is opened on them.
+     *
+     * The stored signals were wiped (db/migrations/0008) so the history
+     * could restart with nothing open, and this is what makes that restart
+     * real. Without it the detector re-derives its whole 300-bar window on
+     * the next run and re-opens trades from bars that predate the reset —
+     * which is the state the wipe was asked to clear.
+     *
+     * 2026-11-30T00:00:00Z is the Monday the history restarts on. Once that
+     * is comfortably in the past the setting is inert, because every bar is
+     * after it; it is left in place rather than deleted so the restart date
+     * stays on the record, and `SCAN_SIGNALS_FROM` moves it without a code
+     * change. An unparseable value is ignored rather than silently treated
+     * as 1970, which would quietly lift the cutoff altogether.
+     */
+    signalsFrom: (() => {
+      const raw = (env.SCAN_SIGNALS_FROM ?? '2026-11-30T00:00:00Z').trim();
+      if (raw === '' || raw.toLowerCase() === 'none') return null;
+      const ms = Date.parse(raw);
+      return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+    })(),
     yahooRest: (env.YAHOO_REST_URL || YAHOO_REST_DEFAULT).trim(),
     /** Twelve Data: the fallback when Yahoo refuses. Keys come from the same
      *  pooled configuration the proxy uses, so there is one place to add one. */
@@ -451,7 +475,13 @@ export async function runScan({ env = process.env, now = Date.now(), signal } = 
        * pass, so there is nothing here to choose between.
        */
       const rows = [];
-      const { signals, reason } = analyseIchimoku(candles, symbol, cfg.timeframe, undefined, now);
+      const { signals, reason } = analyseIchimoku(
+        candles,
+        symbol,
+        cfg.timeframe,
+        { ...ICHIMOKU, tradeFrom: cfg.signalsFrom },
+        now,
+      );
       if (reason === 'not-enough-bars') {
         errors.push(`${symbol}: only ${candles.length} ${cfg.timeframe} candles, needs ${minBars()}`);
       } else {
@@ -515,6 +545,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal } = 
     recorded,
     resolved,
     blockedByOpen,
+    /** Echoed so a run log says which history it belongs to. */
+    signalsFrom: cfg.signalsFrom,
     errors,
     // Which provider actually served the run, so a silent switch to the
     // metered one is visible in the run log rather than only in the bill.

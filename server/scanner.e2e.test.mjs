@@ -95,6 +95,17 @@ run('runScan end to end', () => {
     SCAN_TIMEFRAME: '1H', // the fixture is hourly
     SCAN_SYMBOLS: 'EUR/USD',
     SCAN_LOOKBACK_BARS: '400', // the fixture is history, so consider all of it
+    /**
+     * The live cutoff is the Monday the stored history restarts on, and
+     * every fixture bar predates it — so leaving it on would make this suite
+     * assert that a correctly-working scanner records nothing.
+     *
+     * Switching it off here is the point of it being switchable. What the
+     * cutoff itself does is covered where it belongs: scanner.test.mjs for
+     * the parsing, ichimokuSystem.test.ts for the detector refusing to open
+     * a trade before it.
+     */
+    SCAN_SIGNALS_FROM: 'none',
   };
 
   beforeAll(async () => {

@@ -1016,6 +1016,36 @@ Results are stored in **pips**, raw — no spread. The backtest charges a spread
 because it asks whether the strategy would have made money; this table records
 what price did.
 
+### The history restarts on 2026-11-30, and nothing carries over
+
+The stored signals were deleted (`db/migrations/0008`). They were written
+before one-trade-per-pair existed, when the scanner recorded every signal in
+its lookback window as its own open trade — so pairs accumulated several at
+once and the page's first screen was a row of positions nobody had taken.
+They could not be repaired either: they ran under one target, no break-even
+stop and several positions per pair, so their outcomes answer a question
+nothing asks any more. The rows were copied to `signals_archive_2026_11_28`
+first, because a delete against production is not undoable.
+
+**Deleting them is not on its own enough**, and that is the part worth
+understanding. The detector re-derives its whole 300-bar window on every
+run, so the next scan after a wipe happily re-opens trades from bars that
+predate it — and the restarted history begins already holding a position.
+
+So there is a cutoff. `SCAN_SIGNALS_FROM`, defaulting to
+**2026-11-30T00:00:00Z**, reaches the detector as `tradeFrom`: bars before it
+feed the Ichimoku lines, which the cloud at Monday's open is drawn from, and
+produce no signal and open no trade. The detector's `prevSide` still advances
+through them, so a cloud break that happened on Friday is not reported as
+Monday's.
+
+It is off by default in `ICHIMOKU` (`tradeFrom: null`), so the backtest and
+every measured figure above are unaffected. Once the date is well in the past
+the setting is inert — every bar is after it — and it is kept rather than
+deleted so the restart date stays on the record. `SCAN_SIGNALS_FROM=none`
+switches it off; a value that cannot be parsed is ignored rather than read as
+1970, which would lift the cutoff while looking like it was working.
+
 ### Authentication needs no setup
 
 The workflow proves who it is with a **GitHub OIDC token** minted for that
