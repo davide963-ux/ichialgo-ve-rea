@@ -176,7 +176,7 @@ describe('resolveOpenTrade', () => {
   it('closes at the target and reports the gain in pips', () => {
     const candles = [bar(1000, 1.1, 1.1, 1.1, 1.1), bar(2000, 1.1, 1.1025, 1.0999, 1.102)];
     const out = resolveOpenTrade(openTrade(), candles);
-    expect(out.result).toBe('tp');
+    expect(out.result).toBe('tp1');
     expect(out.exitPrice).toBe(1.102);
     expect(out.barsHeld).toBe(1);
     expect(out.resultPips).toBeCloseTo(20, 6); // 1.102 − 1.100 = 20 pips

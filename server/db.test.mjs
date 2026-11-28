@@ -97,6 +97,7 @@ run('db.mjs against PostgreSQL', () => {
     entry_type: 'pullback',
     break_even: 1.101,
     break_even_stop: 1.1001,
+    targets: [1.102, 1.104, 1.106],
     score: 4,
     checks_total: 4,
     checks: [
@@ -407,6 +408,7 @@ run('migrating a database that already holds the old strategy’s rows', () => {
         { name: '0004_one_system.sql', text: read('0004_one_system.sql') },
         { name: '0005_break_even.sql', text: read('0005_break_even.sql') },
         { name: '0006_break_even_lock.sql', text: read('0006_break_even_lock.sql') },
+        { name: '0007_three_targets.sql', text: read('0007_three_targets.sql') },
       ],
       env,
     );
@@ -416,6 +418,7 @@ run('migrating a database that already holds the old strategy’s rows', () => {
       '0004_one_system.sql',
       '0005_break_even.sql',
       '0006_break_even_lock.sql',
+      '0007_three_targets.sql',
     ]);
 
     // The observation survived: a ticket and a result are still a ticket and
@@ -433,7 +436,7 @@ run('migrating a database that already holds the old strategy’s rows', () => {
     }
     // The Ichimoku columns it has but cannot fill. Null, not zero: a zero
     // Kijun would be read as a price.
-    for (const added of ['kumo', 'kijun', 'tenkan', 'senkou_a', 'senkou_b', 'range_pips', 'score', 'checks', 'cloud_pips', 'entry_type', 'break_even', 'break_even_stop']) {
+    for (const added of ['kumo', 'kijun', 'tenkan', 'senkou_a', 'senkou_b', 'range_pips', 'score', 'checks', 'cloud_pips', 'entry_type', 'break_even', 'break_even_stop', 'targets', 'targets_hit']) {
       expect(Object.hasOwn(old, added), `${added} should have been added`).toBe(true);
       expect(old[added], `${added} should be null on a legacy row`).toBeNull();
     }
@@ -462,6 +465,7 @@ run('migrating a database that already holds the old strategy’s rows', () => {
             checks_total: 4,
             break_even: 1.101,
             break_even_stop: 1.1001,
+            targets: [1.102, 1.104, 1.106],
             direction: 'LONG',
             entry: 1.1,
             stop_loss: 1.099,

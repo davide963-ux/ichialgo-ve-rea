@@ -96,6 +96,26 @@ export interface IchimokuConfig {
    */
   rewardMultiple: number;
   /**
+   * Where the three take-profits sit, as multiples of the risk, nearest
+   * first — and what share of the position each one closes.
+   *
+   * OURS ENTIRELY. The article names no target at all, so both the levels
+   * and the split are a choice; 1R/2R/3R in equal thirds is the ordinary
+   * scale-out and alternatives are swept in the README rather than argued
+   * about. `rewardMultiple` above is the FURTHEST of them, kept as its own
+   * field because it is what sizes the ticket and what the risk/reward on
+   * the plan card refers to.
+   *
+   * The point of three rather than one is what happens to a trend entry
+   * that goes your way and comes back: with a single target that is a full
+   * loss, and with three the first one has already banked a third of the
+   * position. It is also why the result model has to record how FAR a trade
+   * got rather than just whether it won.
+   */
+  targetMultiples: readonly number[];
+  /** Share of the position closed at each target. Same length; sums to 1. */
+  targetFractions: readonly number[];
+  /**
    * The lookback whose high-low range sizes the buffer. Ichimoku's own 26 —
    * Kijun-sen is this range's midpoint, so it is not a new indicator.
    */
@@ -134,7 +154,9 @@ export const ICHIMOKU: IchimokuConfig = {
   confirmWithinBars: 26,
   chikouFiltersPullback: true,
   stopBuffer: 0.1,
-  rewardMultiple: 2,
+  rewardMultiple: 3,
+  targetMultiples: [1, 2, 3],
+  targetFractions: [1 / 3, 1 / 3, 1 / 3],
   rangePeriod: 26,
   breakEvenAtPips: 10,
   breakEvenLockPips: 1,

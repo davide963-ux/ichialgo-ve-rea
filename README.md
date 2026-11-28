@@ -288,7 +288,8 @@ src/
                              PriceChange, PairDetails, CandlestickChart, TimeframeSelector,
                              EmptyState, Calculator, ConnectionBanner, KumoMark
   components/chart/          kumoPrimitive (the Kumo fill)
-  pages/                     Dashboard, PairPage, Backtest, History, CalculatorPage
+  pages/                     Dashboard, PairPage, History (the signals page),
+                             CalculatorPage
 db/migrations/               0001 the signals table, 0002 retires the EMA columns,
                              0003 stores each signal's own checks as jsonb,
                              0004 adds entry_type and keeps retired rows separate
@@ -436,7 +437,7 @@ flowchart TD
 | **Entry B** | price already clear of the cloud pulls back to a line, then closes back through Kijun |
 | **Filter on both** | Chikou against the close 26 bars back |
 | **Stop** | the structure the entry is based on: Kijun, or the far cloud edge |
-| **Target** | 2× the risk — **ours**, the article names none |
+| **Targets** | three, at 1× / 2× / 3× the risk, a third of the position at each — **ours**, the article names none |
 | **Break-even** | +10 pips moves the stop to +1 pip — **ours**, and the biggest single lever on the result |
 | **Then silence** | one trade per pair: no further signal here until that trade's stop or target |
 
@@ -483,6 +484,39 @@ Two consequences worth knowing:
   the detector. The field is documented as a subsetting tool and the tests
   pin that it can only ever remove.
 
+### Three take-profits and one stop
+
+A signal drops **three** take-profits at 1×, 2× and 3× the risk, and closes
+a third of the position at each. The stop stays single.
+
+The reason is what usually happens to a trend entry: it goes your way and
+then comes back. With one far target that is a full loss; with three the
+first one has already banked a third of the position. So **TP1 makes the
+trade a winner** — money came out of the market — and the remaining two
+thirds stopping later does not undo it. The history records how FAR a trade
+got (`tp1`, `tp2`, `tp3`) rather than a bare win or loss, because none of
+those three words describes "banked a third, stopped the rest".
+
+What it does, against the same rules with a single target:
+
+| Exit rule | Trades | Win | TP3 | TP2 | TP1 | BE | SL | Average |
+|---|---|---|---|---|---|---|---|---|
+| single 3R target | 1200 | 9.3% | — | — | 9.3% | 64.8% | 25.9% | +0.10 pips |
+| single 2R target | 1399 | 14.4% | — | — | 14.4% | 59.4% | 26.2% | −0.03 pips |
+| **1R/2R/3R, thirds (live)** | **1194** | **27.8%** | **9.7%** | **4.5%** | **13.6%** | **47.2%** | **25.0%** | **+0.13 pips** |
+
+**It roughly doubles the share of trades that take money out** — 27.8%
+against 14.4% — for the same average. That is the whole effect, and it is
+worth being precise about what kind of effect it is: scaling out does not
+create an edge, it redistributes the same expectancy into more, smaller
+wins. The average and its interval barely move (+0.13, −1.33 … +1.59).
+
+Where the targets sit matters more than how the position is split. Equal
+thirds and a 50/30/20 split measure identically (+0.13 against +0.14); but
+0.5R/1R/1.5R gives a 48.1% win rate at −0.04 pips, and 2R/4R/6R gives 13.7%
+at +0.23. Nearer targets buy win rate with size, further ones the reverse,
+and every one of them sits inside the same interval around zero.
+
 ### Break-even: at +10 pips the stop moves to +1 pip
 
 Once a trade is 10 pips in profit the stop is pulled to **one pip past the
@@ -514,13 +548,13 @@ one-trade-per-pair, for the same reason.
 
 **What the trigger does**, five pairs, 1 pip of cost, locking +1 pip:
 
-| Trigger | Trades | TP | BE | SL | Average | 95% interval |
+| Trigger | Trades | Win | BE | SL | Average | 95% interval |
 |---|---|---|---|---|---|---|
-| off | 430 | 32.8% | — | 67.2% | **−6.09 pips** | −12.57 … +0.40 |
-| +5 pips | 1778 | 9.8% | 72.3% | 17.9% | +0.62 pips | −0.43 … +1.68 |
-| **+10 pips (live)** | **1399** | **14.4%** | **59.4%** | **26.2%** | **−0.03 pips** | **−1.51 … +1.45** |
-| +15 pips | 1160 | 18.2% | 48.9% | 32.9% | −0.35 pips | −2.29 … +1.58 |
-| +20 pips | 966 | 21.3% | 40.6% | 38.1% | −0.26 pips | −2.68 … +2.15 |
+| off | 276 | 52.5% | — | 47.5% | **−2.67 pips** | −9.00 … +3.66 |
+| +5 pips | 1544 | 19.2% | 63.6% | 17.2% | +0.85 pips | −0.15 … +1.86 |
+| **+10 pips (live)** | **1194** | **27.8%** | **47.2%** | **25.0%** | **+0.13 pips** | **−1.33 … +1.59** |
+| +15 pips | 956 | 34.0% | 34.9% | 31.1% | −0.11 pips | −2.08 … +1.87 |
+| +20 pips | 797 | 39.5% | 25.7% | 34.8% | −0.07 pips | −2.55 … +2.40 |
 
 **And what the locked pip does: almost nothing**, which is worth stating
 plainly because the reasoning behind it is sound. Per trade it works exactly
@@ -528,25 +562,25 @@ as intended — a scratch nets zero instead of −1. In aggregate it cancels,
 because a stop at +1 is *reached sooner* than a stop at the entry, so there
 are more scratches and fewer winners:
 
-| Stop locks in | Trades | TP | BE | Average | 95% interval |
+| Stop locks in | Trades | Win | BE | Average | 95% interval |
 |---|---|---|---|---|---|
-| entry (+0) | 1367 | 15.4% | 58.7% | +0.03 pips | −1.51 … +1.58 |
-| **+1 pip (live)** | **1399** | **14.4%** | **59.4%** | **−0.03 pips** | **−1.51 … +1.45** |
-| +2 pips | 1434 | 13.9% | 59.3% | +0.30 pips | −1.15 … +1.74 |
-| +3 pips | 1473 | 13.2% | 59.8% | +0.40 pips | −0.99 … +1.78 |
-| +5 pips | 1514 | 12.0% | 60.9% | +1.15 pips | −0.20 … +2.50 |
+| entry (+0) | 1160 | 29.0% | 45.9% | −0.02 pips | −1.53 … +1.49 |
+| **+1 pip (live)** | **1194** | **27.8%** | **47.2%** | **+0.13 pips** | **−1.33 … +1.59** |
+| +2 pips | 1221 | 26.9% | 47.8% | +0.37 pips | −1.06 … +1.80 |
+| +3 pips | 1262 | 26.0% | 48.2% | +0.58 pips | −0.82 … +1.99 |
+| +5 pips | 1308 | 24.2% | 49.8% | +1.28 pips | −0.06 … +2.62 |
 
-The difference between +0 and +1 is 0.06 pips a trade against an interval of
-±1.5 — far inside noise. What the column does show is a drift: the further
-the stop is moved, the better it measures, which is the shape of a trailing
-stop rather than a break-even one. +5 is the best row here and its interval
-still touches zero. That is a different rule from the one asked for, and it
+The difference between +0 and +1 is 0.15 pips a trade against an interval of
+±1.5 — inside noise. What the column does show is a drift: the further
+the stop is moved, the better it measures — the shape of a trailing stop
+rather than a break-even one. +5 is the best row and is the first result in
+this document whose interval very nearly excludes zero (−0.06 … +2.62). That is a different rule from the one asked for, and it
 is not what runs.
 
-**It does what it was asked to do.** The loss goes away: −6.09 pips a trade
-becomes roughly zero at every trigger tested, and the breakout — the entry
-whose interval previously excluded zero at −13.13 pips — comes back to −0.39
-with an interval that spans it. The losses being avoided are real ones.
+**It does what it was asked to do.** Without it the same rules take only 276
+trades at −2.67 pips each and stop out on 47.5% of them; with it the stop-out
+share falls to 25.0% and the average comes back to zero. The losses being
+avoided are real ones.
 
 **It does not create an edge, and the table should not be read as finding
 one.** Every interval here contains zero. What changed is the *sign of the
@@ -556,13 +590,15 @@ best row of a six-row sweep on one sample is how in-sample tuning starts.
 
 Two consequences worth seeing:
 
-- **The trade count triples.** A scratch ends a trade early, which frees the
-  pair early, so the system takes 1399 trades instead of 430. That is 1399
-  spreads paid instead of 430 — the rule is not free, and the locked pip
-  exists precisely to stop the scratches paying it.
-- **The win rate collapses to 14%, and that is not a warning sign.** With
-  three outcomes, "win rate against the 33.3% a 2:1 payoff needs" stops being
-  the right comparison: most trades now end at zero rather than at a loss.
+- **The trade count more than quadruples.** A scratch ends a trade early,
+  which frees the pair early, so the system takes 1194 trades instead of 276.
+  That is 1194 spreads paid instead of 276 — the rule is not free, and the
+  locked pip exists precisely to stop the scratches paying it.
+- **The win rate falls from 52.5% to 27.8%, and that is not a warning
+  sign.** Those 276 trades without break-even ran to a target or to a full
+  stop with nothing in between, so half of them "won" and half lost the whole
+  risk. With break-even most trades end at zero instead, which is a smaller
+  win rate on a much larger number of much cheaper trades.
 
 **A fixed pip trigger is a blunt instrument** and the figures hide it. Against
 the average 36-pip stop, 10 pips arms at roughly a quarter of the risk — but
@@ -692,8 +728,13 @@ fiction.
 
 ### The backtest
 
-`/backtest` replays the strategy over those same fixtures, through the same
-detector and the same `ticketLevels()` the live trade-plan card shows.
+**There is no backtest page any more.** What it showed — the strategy
+replayed over checked-in candles — is a measurement tool rather than a
+product feature, and it now lives in the tests, in `backtest.ts` and in this
+section. The site shows what the strategy has actually SAID, per pair, on
+the signals page. `backtest()` still replays those fixtures through the same
+detector and the same `ticketLevels()` the live trade-plan card uses, which
+is where every figure below comes from.
 
 | Rule | Why |
 |---|---|
@@ -712,13 +753,14 @@ cannot be flattered that way.
 
 Signal count and trade count are now **the same number**, and that is the
 point of the change described above: the detector only reports a signal the
-pair was free to take. 1402 signals, 1402 trades, nothing crowded out and
+pair was free to take. 1199 signals, 1199 trades, nothing crowded out and
 nothing filtered. The `SKIPPED` column on the page is a cross-check that
 should read zero.
 
-Of those 1402, **1399 resolved** inside the data and 3 were still running when
-it ended. The results table below counts the 1399: an open trade has no result
-to report, and assuming one either way is how a losing run gets hidden.
+Of those 1199, **1194 resolved** inside the data and 5 were still running when
+it ended. The results table below counts the 1194: an open trade has no result to
+report — not even a partial one, so a trade that has banked two targets and
+is still running on its last third counts as nothing until it is flat.
 
 ### What it says, at 1 pip of cost
 
@@ -726,32 +768,32 @@ The five traded pairs, 5000 1H bars each, 3 Dec 2025 – 23 Sep 2026. **These
 numbers are all new**: structural stops replaced range-sized ones, which
 changes every trade in the book.
 
-| Entry | Trades | TP | BE | SL | Average | 95% interval | Avg stop |
-|---|---|---|---|---|---|---|---|
-| Pullback | 866 | 15.5% | 56.2% | 28.3% | +0.19 pips | −1.56 … +1.94 | 33.9 pips |
-| Kumo breakout | 533 | 12.6% | 64.5% | 22.9% | −0.39 pips | −3.05 … +2.26 | 39.7 pips |
-| **Both (live)** | **1399** | **14.4%** | **59.4%** | **26.2%** | **−0.03 pips** | **−1.51 … +1.45** | **36.1 pips** |
+| Entry | Trades | Win | TP3 | TP2 | TP1 | BE | SL | Average | 95% interval |
+|---|---|---|---|---|---|---|---|---|---|
+| Pullback | 692 | 29.6% | 72 | 36 | 97 | 300 | 187 | +0.26 pips | −1.49 … +2.00 |
+| Kumo breakout | 502 | 25.3% | 44 | 18 | 65 | 264 | 111 | −0.03 pips | −2.54 … +2.47 |
+| **Both (live)** | **1194** | **27.8%** | **9.7%** | **4.5%** | **13.6%** | **47.2%** | **25.0%** | **+0.13 pips** | **−1.33 … +1.59** |
 
-**Indistinguishable from zero, which is a change from what it was.** Without
-the break-even stop the same rules measured **−6.09 pips a trade**, and the
-Kumo breakout measured −13.13 with an interval of −22.35 … −3.91 that did not
-contain zero — a measurable loss, the only statistically significant result
+**Indistinguishable from zero, which is a change from what it was.** With a
+single target and no break-even stop these same entries measured **−6.09 pips
+a trade**, and the Kumo breakout measured −13.13 with an interval of
+−22.35 … −3.91 that did not contain zero — a measurable loss, the only statistically significant result
 this project has produced. Moving the stop to +1 pip at +10 pips of profit removes it:
-the breakout comes back to −0.39, and every interval now spans zero.
+the breakout comes back to −0.03, and every interval now spans zero.
 
 So the honest summary changed from "this loses money" to "this does
 nothing measurable". That is a real improvement and it is not an edge. The
-table above should not be read as finding one: with 1399 trades the interval
+table above should not be read as finding one: with 1194 trades the interval
 is ±1.5 pips, which is wide enough to contain any small edge and any small
 loss alike.
 
-Every fixture is a pair the scanner trades, so this table and `/backtest`
-report the same thing. That was not true until recently: a GBP/JPY fixture
+Every fixture is a pair the scanner trades, so this table covers exactly the
+pairs the live system runs. That was not true until recently: a GBP/JPY fixture
 left over from an earlier strategy sat in the directory, and because the
 page's pair list came from the directory rather than from `config/pairs.ts`,
 it was published alongside pairs that are actually traded. It has been
-deleted and `useBacktest.test.ts` now fails if a fixture and the scanner's
-list ever diverge again.
+deleted and `config/fixtures.test.ts` now fails if a fixture and the
+scanner's list ever diverge again.
 
 The interval still spans zero, so this is not a proof of a losing strategy
 either — but the point estimate is a loss, and unlike the previous version of
@@ -759,11 +801,11 @@ this section it does not improve under scrutiny:
 
 | Period | Trades | Average | 95% interval |
 |---|---|---|---|
-| First half | 758 | +0.60 pips | −1.62 … +2.81 |
-| Second half | 641 | −0.78 pips | −2.67 … +1.11 |
+| First half | 642 | +0.63 pips | −1.56 … +2.82 |
+| Second half | 552 | −0.44 pips | −2.31 … +1.43 |
 
 **The halves now disagree in sign**, which is what "nothing measurable" looks
-like from the inside: +0.60 then −0.78, both intervals straddling zero and
+like from the inside: +0.63 then −0.44, both intervals straddling zero and
 each containing the other's estimate. Before break-even the two halves agreed
 (−5.57 and −7.05) because there was a real loss for them to agree about.
 
@@ -775,12 +817,12 @@ target** — where price actually went, with the exit rules taken away.
 
 | Entry | n | 1 bar | 4 bars | 12 bars | 26 bars | 52 bars | 104 bars |
 |---|---|---|---|---|---|---|---|
-| Pullback | 834 | +0.18 | −0.22 | +0.82 | +1.70 | +3.07 | **+6.04** |
-| Kumo breakout | 536 | +0.05 | +0.37 | −0.28 | −0.02 | −2.09 | **−4.74** |
+| Pullback | 695 | +0.08 | −0.50 | +2.21 | +3.82 | +5.24 | **+5.56** |
+| Kumo breakout | 504 | +0.20 | +0.59 | −0.49 | −0.14 | −2.09 | **−5.12** |
 
 This is the clearest picture in the document of why the two entries differ.
 Price drifts **with** the pullback for a hundred bars after it fires, reaching
-+6.0 pips, and **against** the breakout, reaching −4.7. An entry whose result
++5.6 pips, and **against** the breakout, reaching −5.1. An entry whose result
 decays the longer it is held is an entry taken after the move rather than
 before it — which is what the breakout's measurable loss was, before the
 break-even stop papered over it.
@@ -818,16 +860,16 @@ contradicts the pure-Ichimoku rule and would fail the purity test.
   for the timeframe actually traded.
 - **One period.** Dec 2025 – Sep 2026 is nine months of one regime.
 - **The pairs are correlated.** EUR/USD, GBP/USD and AUD/USD are largely the
-  same dollar trade, so 1399 trades are worth fewer than 1399 independent
+  same dollar trade, so 1194 trades are worth fewer than 1194 independent
   observations and the interval is narrower than it should be.
 - **Break-even assumes the stop fills at the price it was moved to.** In a
-  fast market it will not: a stop is a market order once touched, and 1399
-  trades mean 1399 chances to slip. The locked pip is one pip of cushion
+  fast market it will not: a stop is a market order once touched, and 1194
+  trades mean 1194 chances to slip. The locked pip is one pip of cushion
   against that, and one pip is not much of one.
-- **Most of the improvement is trades not being taken to their loss**, not
-  trades being won. 59.4% of them now end at zero. A strategy whose central
+- **Much of the improvement is trades not being taken to their loss**, not
+  trades being won. 47.2% of them now end at zero. A strategy whose central
   outcome is "nothing happened" is still paying a spread to find that out
-  1399 times — the locked pip covers that spread, which is the whole of what
+  1194 times — the locked pip covers that spread, which is the whole of what
   it does.
 - **Costs are a flat estimate.** Real spreads widen at the open and on news.
   Swap is not modelled.

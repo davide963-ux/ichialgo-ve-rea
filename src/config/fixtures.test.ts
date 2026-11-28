@@ -15,8 +15,8 @@
  * describing a system nobody is running.
  */
 import { describe, expect, it } from 'vitest';
-import { PAIRS } from '../config/pairs';
-import { FIXTURE_PAIRS, UNTESTED_PAIRS, UNUSED_FIXTURES } from './useBacktest';
+import { PAIRS } from './pairs';
+import { FIXTURE_PAIRS, UNTESTED_PAIRS, UNUSED_FIXTURES } from './fixtures';
 
 const scanned = PAIRS.map((p) => p.symbol);
 

@@ -57,6 +57,10 @@ export interface StoredSignal {
   stop_pips: number | null;
   /** Price at which the stop moved to entry. Null if the rule was off. */
   break_even: number | null;
+  /** The three take-profits as set at entry. Null on single-target rows. */
+  targets: number[] | null;
+  /** How many of them banked. */
+  targets_hit: number | null;
   /** Which entry fired: 'breakout' or 'pullback'. Null on retired rows. */
   entry_type: string | null;
   /**
@@ -68,7 +72,12 @@ export interface StoredSignal {
    * which is a price that traded by definition, so it cannot produce one —
    * and /api/signals filters by strategy, so one should never arrive here.
    */
-  result: 'open' | 'tp' | 'sl' | 'be' | 'nofill' | 'expired';
+  /**
+   * How far the trade got. 'tp1'…'tp3' are the three take-profits, and all
+   * three are wins: a third of the position came off at each. 'tp' is the
+   * retired single-target rule, kept because rows written under it are real.
+   */
+  result: 'open' | 'tp' | 'tp1' | 'tp2' | 'tp3' | 'sl' | 'be' | 'nofill' | 'expired';
   exit_price: number | null;
   exit_at: number | null;
   bars_held: number | null;
@@ -96,6 +105,8 @@ export interface SymbolStats {
   sl: number;
   /** Scratched at break-even: the open profit given back, the risk not. */
   be: number;
+  /** Of the wins, how many ran all the way to the third target. */
+  tp3: number;
   expired: number;
   net_pips: number | null;
   avg_stop_pips: number | null;
@@ -139,6 +150,8 @@ const toSignal = (r: Record<string, unknown>): StoredSignal =>
     take_profit: n(r.take_profit),
     stop_pips: n(r.stop_pips),
     break_even: n(r.break_even),
+    targets: Array.isArray(r.targets) ? r.targets.map((v) => Number(v)).filter(Number.isFinite) : null,
+    targets_hit: n(r.targets_hit),
     exit_price: n(r.exit_price),
     exit_at: n(r.exit_at),
     bars_held: n(r.bars_held),
@@ -154,6 +167,7 @@ const toStats = (r: Record<string, unknown>): SymbolStats => ({
   tp: n(r.tp) ?? 0,
   sl: n(r.sl) ?? 0,
   be: n(r.be) ?? 0,
+  tp3: n(r.tp3) ?? 0,
   expired: n(r.expired) ?? 0,
   net_pips: n(r.net_pips),
   avg_stop_pips: n(r.avg_stop_pips),

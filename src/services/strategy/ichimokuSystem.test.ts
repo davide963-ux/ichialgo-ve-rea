@@ -421,16 +421,18 @@ describe('the waiting windows', () => {
   });
 
   /**
-   * The reward multiple is not a window, but it belongs here because it is
-   * now the strongest demonstration that configuration RE-RUNS the detector
-   * rather than filtering its output. A nearer target resolves trades sooner,
-   * which frees the pair sooner, which lets it take far more of them: 235
-   * signals at 0.5:1 against 75 at 2:1, from identical candles. No filter
-   * applied to a finished list could ever triple it.
+   * Where the targets sit is not a window, but it belongs here because it is
+   * the clearest demonstration that configuration RE-RUNS the detector
+   * rather than filtering its output. Nearer targets finish trades sooner,
+   * which frees the pair sooner, which lets it take more of them — and
+   * further ones do the reverse, from identical candles. No filter applied
+   * to a finished list can ADD a signal.
    */
-  it('a nearer target frees the pair sooner, so the detector finds more', () => {
-    expect(run({ rewardMultiple: 0.5 }).signals.length).toBeGreaterThan(wide.signals.length);
-    expect(run({ rewardMultiple: 5 }).signals.length).toBeLessThan(wide.signals.length);
+  it('nearer targets free the pair sooner, so the detector finds more', () => {
+    const near = run({ targetMultiples: [0.5, 1, 1.5], rewardMultiple: 1.5 });
+    const far = run({ targetMultiples: [2, 4, 6], rewardMultiple: 6 });
+    expect(near.signals.length).toBeGreaterThan(wide.signals.length);
+    expect(far.signals.length).toBeLessThan(wide.signals.length);
   });
 });
 
@@ -476,7 +478,8 @@ describe('one trade per pair', () => {
           direction: s.direction,
           entry: s.entry,
           stop: s.stop,
-          target: s.target,
+          targets: s.targets,
+          fractions: ICHIMOKU.targetFractions,
           breakEven:
             s.breakEven !== null && s.breakEvenStop !== null
               ? { trigger: s.breakEven, stop: s.breakEvenStop }
@@ -486,7 +489,9 @@ describe('one trade per pair', () => {
         for (let i = from + 1; i < candles.length; i++) {
           const stepped = stepExit(candles[i]!, rules, state);
           state = stepped.state;
-          if (stepped.exit !== null) return i;
+          // FLAT, not "first target banked": a partly scaled-out trade still
+          // has money in the market and still holds the pair.
+          if (stepped.done) return i;
         }
         return null;
       };
@@ -520,7 +525,7 @@ describe('one trade per pair', () => {
         if (stillRunning) {
           expect(level!.openTrade, 'a running trade must be reported').not.toBeNull();
           expect(level!.openTrade!.barTime).toBe(last.barTime);
-          expect(level!.openTrade!.target).toBeCloseTo(last.target, 10);
+          expect(level!.openTrade!.targets).toEqual(last.targets);
           expect(level!.armed).toBe(false);
 
           /**

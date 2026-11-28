@@ -54,7 +54,9 @@ const trade = (over: Partial<BacktestTrade> = {}): BacktestTrade => ({
   entry: 1.1,
   stop: 1.09,
   target: 1.12,
-  exit: 'tp',
+  targets: [1.11, 1.115, 1.12],
+  targetsHit: 3,
+  exit: 'tp3',
   exitTime: 3600,
   exitPrice: 1.12,
   barsHeld: 1,
@@ -317,8 +319,12 @@ describe('backtestIchimoku', () => {
      * going up is proof the detector ran again, which is the only way to
      * answer "what would this rule have done" honestly.
      */
-    const near = backtest(candles, SYMBOL, '1H', { config: { ...ICHIMOKU, rewardMultiple: 0.5 } });
-    const far = backtest(candles, SYMBOL, '1H', { config: { ...ICHIMOKU, rewardMultiple: 5 } });
+    const near = backtest(candles, SYMBOL, '1H', {
+      config: { ...ICHIMOKU, targetMultiples: [0.5, 1, 1.5], rewardMultiple: 1.5 },
+    });
+    const far = backtest(candles, SYMBOL, '1H', {
+      config: { ...ICHIMOKU, targetMultiples: [2, 4, 6], rewardMultiple: 6 },
+    });
 
     expect(near.signals).toBeGreaterThan(run.signals);
     expect(far.signals).toBeLessThan(run.signals);
@@ -397,7 +403,7 @@ describe('accept — subsetting a finished run', () => {
   });
 
   it('is applied on top of the rule being measured, not instead of it', () => {
-    const config = { ...ICHIMOKU, rewardMultiple: 0.5 };
+    const config = { ...ICHIMOKU, targetMultiples: [0.5, 1, 1.5], rewardMultiple: 1.5 };
     const both = backtest(candles, SYMBOL, '1H', { config, accept: () => true });
     const configOnly = backtest(candles, SYMBOL, '1H', { config });
     expect(both.trades.length).toBe(configOnly.trades.length);

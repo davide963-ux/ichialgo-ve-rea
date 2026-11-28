@@ -175,6 +175,14 @@ A(Paragraph(
     "backtest all inherit it; before it did, the scanner wrote every signal in its window as a "
     "separate open trade and one pair could hold eight at once while the backtest reported one.", BODY))
 A(Paragraph(
+    "<b>Three take-profits and one stop.</b> A signal drops targets at 1x, 2x and 3x the risk and "
+    "closes a third of the position at each. The reason is what usually happens to a trend entry: it "
+    "goes your way and then comes back. With one far target that is a full loss; with three, the "
+    "first has already banked a third. So <b>TP1 makes the trade a winner</b> - money came out of "
+    "the market - and the other two thirds stopping later does not undo it. The history records how "
+    "FAR a trade got, because neither \"won\" nor \"lost\" describes \"banked a third, stopped "
+    "the rest\".", BODY))
+A(Paragraph(
     "<b>At +10 pips the stop moves to +1 pip.</b> Once a trade is 10 pips ahead the stop is pulled "
     "to one pip PAST the entry, so from then on it cannot cost anything at all. A stop resting on "
     "the entry would give the spread back every time it was hit, and this rule scratches most of "
@@ -229,7 +237,8 @@ Ichimoku: Tenkan(9) Kijun(26) Senkou A/B Chikou, cloud 26 ahead, 26-bar range
               on a candle of the trade's colour, Chikou clear
               --> stop just beyond KIJUN
 
-a signal opens a trade; +10 pips in profit moves its stop to +1 pip;
+a signal opens a trade with THREE targets (1R/2R/3R, a third each);
+    +10 pips in profit moves its stop to +1 pip;
 the pair is silent again until that trade is decided
 """)))
 
@@ -346,7 +355,7 @@ A(Paragraph(
     "Put side by side the two show why every result in this document is split by entry: the same "
     "pair, two days apart, risking <b>41.2 pips</b> and <b>7.2 pips</b>. Averaging them would add "
     "unlike bets. <b>Both of these won, and that is how they were chosen</b> - a resolved trade "
-    "reads better than an open one. The measured result over all 1399 trades is on the next page "
+    "reads better than an open one. The measured result over all 1194 trades is on the next page "
     "and it is a loss.", BODY))
 
 A(PageBreak())
@@ -361,19 +370,19 @@ A(Paragraph(
     "covers both the stop and the target the stop wins, because OHLC cannot order the two and the "
     "alternative invents wins.", BODY))
 A(Paragraph(
-    "One trade per pair means every signal becomes a trade: 1402 signals, 1402 trades, none crowded "
-    "out and none filtered. Of those, <b>1399 resolved</b> inside the data and 3 were still running "
-    "when it ended; the table counts the 1399, because an open trade has no result to report and "
+    "One trade per pair means every signal becomes a trade: 1199 signals, 1199 trades, none crowded "
+    "out and none filtered. Of those, <b>1194 resolved</b> inside the data and 5 were still running "
+    "when it ended; the table counts the 1194, because an open trade has no result to report and "
     "assuming one either way is how a losing run gets hidden.", BODY))
 
 A(table(
-    ["Entry", "Trades", "Hit target", "Scratched", "Avg pips", "95% interval"],
+    ["Entry", "Trades", "Any target", "Scratched", "Avg pips", "95% interval"],
     [
-        ["Pullback", "866", "15.5%", "56.2%", chip("+0.19", GREEN), "-1.56 ... +1.94"],
-        ["Kumo breakout", "533", "12.6%", "64.5%", chip("-0.39", AMBER), "-3.05 ... +2.26"],
-        [Paragraph("<b>Both (live)</b>", CELLB), Paragraph("<b>1399</b>", CELLB),
-         Paragraph("<b>14.4%</b>", CELLB), Paragraph("<b>59.4%</b>", CELLB),
-         chip("-0.03", AMBER), Paragraph("<b>-1.51 ... +1.45</b>", CELLB)],
+        ["Pullback", "692", "29.6%", "43.4%", chip("+0.26", GREEN), "-1.49 ... +2.00"],
+        ["Kumo breakout", "502", "25.3%", "52.6%", chip("-0.03", AMBER), "-2.54 ... +2.47"],
+        [Paragraph("<b>Both (live)</b>", CELLB), Paragraph("<b>1194</b>", CELLB),
+         Paragraph("<b>27.8%</b>", CELLB), Paragraph("<b>47.2%</b>", CELLB),
+         chip("+0.13", GREEN), Paragraph("<b>-1.33 ... +1.59</b>", CELLB)],
     ],
     [32 * mm, 20 * mm, 24 * mm, 24 * mm, 22 * mm, 33 * mm],
     aligns={1: "RIGHT", 2: "RIGHT", 3: "RIGHT", 4: "RIGHT"}))
@@ -386,24 +395,24 @@ A(Paragraph(
     "interval now spans zero.", BODY))
 A(Paragraph(
     "So the honest summary changed from \"this loses money\" to \"this does nothing measurable\". "
-    "That is a real improvement and it is not an edge. With 1399 trades the interval is about "
+    "That is a real improvement and it is not an edge. With 1194 trades the interval is about "
     "+/-1.5 pips, wide enough to contain any small edge and any small loss alike. Note also what "
     "the rule costs: a scratch ends a trade early, which frees the pair early, so the system takes "
-    "1399 trades where it took 430 - and pays 1399 spreads to do it, which is what the locked pip "
+    "1194 trades where it took 430 - and pays 1194 spreads to do it, which is what the locked pip "
     "is there to cover.", BODY))
 
 A(Paragraph("The halves no longer agree, which is the point", H3))
 A(table(
     ["Period", "Trades", "Average", "95% interval"],
     [
-        ["First half", "758", "+0.60 pips", "-1.62 ... +2.81"],
-        ["Second half", "641", "-0.78 pips", "-2.67 ... +1.11"],
+        ["First half", "642", "+0.63 pips", "-1.56 ... +2.82"],
+        ["Second half", "552", "-0.44 pips", "-2.31 ... +1.43"],
     ],
     [50 * mm, 25 * mm, 25 * mm, 35 * mm],
     aligns={1: "RIGHT", 2: "RIGHT", 3: "RIGHT"}))
 A(Paragraph(
-    "Disagreeing in sign is what \"nothing measurable\" looks like from the inside: +0.60 then "
-    "-0.78, both intervals straddling zero and each containing the other's estimate. Before the "
+    "Disagreeing in sign is what \"nothing measurable\" looks like from the inside: +0.63 then "
+    "-0.44, both intervals straddling zero and each containing the other's estimate. Before the "
     "break-even stop the two halves AGREED, at -5.57 and -7.05, because there was a real loss for "
     "them to agree about.", BODY))
 
@@ -415,15 +424,15 @@ A(Paragraph(
 A(table(
     ["Entry", "n", "1 bar", "4 bars", "12 bars", "26 bars", "52 bars", "104 bars"],
     [
-        ["Pullback", "834", "+0.18", "-0.22", "+0.82", "+1.70", "+3.07", chip("+6.04", GREEN)],
-        ["Kumo breakout", "536", "+0.05", "+0.37", "-0.28", "-0.02", chip("-2.09", RED), chip("-4.74", RED)],
+        ["Pullback", "695", "+0.08", "-0.50", "+2.21", "+3.82", "+5.24", chip("+5.56", GREEN)],
+        ["Kumo breakout", "504", "+0.20", "+0.59", "-0.49", "-0.14", chip("-2.09", RED), chip("-5.12", RED)],
     ],
     [30 * mm, 15 * mm, 17 * mm, 18 * mm, 19 * mm, 19 * mm, 19 * mm, 21 * mm],
     aligns={1: "RIGHT", 2: "RIGHT", 3: "RIGHT", 4: "RIGHT", 5: "RIGHT", 6: "RIGHT", 7: "RIGHT"}))
 A(Paragraph(
     "This is the clearest picture in the document of why the two entries differ. Price drifts WITH "
-    "the pullback for a hundred bars after it fires, reaching +6.0 pips, and AGAINST the breakout, "
-    "reaching -4.7. An entry whose result decays the longer it is held is an entry taken after the "
+    "the pullback for a hundred bars after it fires, reaching +5.6 pips, and AGAINST the breakout, "
+    "reaching -5.1. An entry whose result decays the longer it is held is an entry taken after the "
     "move rather than before it - which is what the breakout's measurable loss was, before the "
     "break-even stop stopped it being paid for. The exit rules are absent from this table, so "
     "break-even cannot flatter it; what it changed is the sample, since pairs freeing up sooner "
@@ -455,16 +464,16 @@ A(plain_rows([
     [Paragraph("<b>One period</b>", CELLB),
      "Dec 2025 - Sep 2026 is nine months of one regime."],
     [Paragraph("<b>Correlated pairs</b>", CELLB),
-     "EUR/USD, GBP/USD and AUD/USD are largely the same dollar trade, so 1399 trades are worth "
-     "fewer than 1399 independent observations and the interval is narrower than it should be."],
+     "EUR/USD, GBP/USD and AUD/USD are largely the same dollar trade, so 1194 trades are worth "
+     "fewer than 1194 independent observations and the interval is narrower than it should be."],
     [Paragraph("<b>Stops are assumed to fill</b>", CELLB),
      "Break-even assumes the stop fills at the price it was moved to. A stop is a market order "
-     "once touched, and 1399 trades are 1399 chances to slip. The locked pip is one pip of cushion "
+     "once touched, and 1194 trades are 1194 chances to slip. The locked pip is one pip of cushion "
      "against that, and one pip is not much of one."],
     [Paragraph("<b>Mostly losses avoided</b>", CELLB),
-     "59.4% of trades now end at zero. Most of the improvement is trades not being carried to "
+     "47.2% of trades now end at zero. Most of the improvement is trades not being carried to "
      "their loss rather than trades being won, and a strategy whose central outcome is \"nothing "
-     "happened\" still pays a spread 1399 times to find that out - which is exactly what the "
+     "happened\" still pays a spread 1194 times to find that out - which is exactly what the "
      "locked pip covers."],
     [Paragraph("<b>Flat costs</b>", CELLB),
      "Real spreads widen at the open and on news. Swap is not modelled."],
@@ -492,8 +501,10 @@ A(Paragraph("In one line", H2))
 A(Paragraph(
     "<b>The Kumo sets the direction; a break out of it or a pullback back into Kijun sets the "
     "entry; Chikou validates both; the stop sits beyond whichever structure the entry was based "
-    "on; at +10 pips of profit the stop moves to +1; one trade runs per pair at a time; and on "
-    "25,000 bars of real candles the whole thing came out at -0.03 pips a trade, against -6.09 "
+    "on; three targets take a third of the position each, so one target makes it a winner; at +10 "
+    "pips of profit the stop moves to +1; one trade runs per pair at a time; and on 25,000 bars of "
+    "real candles the whole thing came out at +0.13 pips a trade with 27.8% of trades banking "
+    "something, against -6.09 "
     "without the break-even stop - a measurable loss turned into nothing measurable, which is an "
     "improvement and is not an edge, and is written down rather than tuned away.</b>", BODY))
 

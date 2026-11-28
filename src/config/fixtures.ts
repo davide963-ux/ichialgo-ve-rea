@@ -1,5 +1,5 @@
 /**
- * Runs the backtest over the checked-in market fixtures.
+ * The checked-in market fixtures, and which pairs they cover.
  *
  * WHY FIXTURES AND NOT LIVE CANDLES
  * ─────────────────────────────────
@@ -10,14 +10,13 @@
  * hourly bars per pair, checked in, identical on every machine and every
  * run — so two people comparing numbers are comparing the same thing.
  *
- * The CSVs are ~1.2 MB, so they are loaded with a DYNAMIC import: Vite emits
- * them as a separate chunk that is fetched when this page opens and never
- * touches the main bundle.
+ * The CSVs are ~1.2 MB and are loaded with a DYNAMIC import, so Vite emits
+ * them as separate chunks rather than putting them in the main bundle. With
+ * the backtest page gone nothing in the APP imports this module at all, so
+ * those chunks are no longer built either — the fixtures are now test and
+ * measurement material, which is what they always were in substance.
  */
-import { useEffect, useMemo, useState } from 'react';
-import { PAIRS } from '../config/pairs';
-import type { Candle } from '../services/marketData';
-import { backtest, combine, type BacktestFilters, type BacktestResult } from '../services/strategy';
+import { PAIRS } from './pairs';
 
 /**
  * Every pair with a checked-in fixture, and how to fetch it.
@@ -69,58 +68,3 @@ export const UNUSED_FIXTURES: string[] = Object.keys(FIXTURES).filter(
 export const BARS_PER_FIXTURE = 5000;
 
 export type FixtureSymbol = string;
-
-/** "t,o,h,l,c" rows, oldest first. */
-function parse(csv: string): Candle[] {
-  return csv
-    .trim()
-    .split('\n')
-    .slice(1)
-    .map((line) => {
-      const [t, o, h, l, c] = line.split(',').map(Number);
-      return { time: t!, open: o!, high: h!, low: l!, close: c!, volume: null, complete: true };
-    });
-}
-
-export interface BacktestState {
-  status: 'LOADING' | 'READY' | 'ERROR';
-  error: string | null;
-  /** Per pair, in FIXTURE_PAIRS order. */
-  results: BacktestResult[];
-  /** Every pair's trades merged and re-measured as one portfolio. */
-  portfolio: ReturnType<typeof combine> | null;
-  /** Calendar span the fixtures cover, for the caption. */
-  span: { from: number; to: number } | null;
-}
-
-/** Candles are loaded once and kept; only the filters change after that. */
-export function useBacktest(symbols: readonly string[], filters: BacktestFilters): BacktestState {
-  const [candles, setCandles] = useState<Map<string, Candle[]> | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    Promise.all(FIXTURE_PAIRS.map(async (p) => [p.symbol, parse((await p.load()).default)] as const))
-      .then((entries) => live && setCandles(new Map(entries)))
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)));
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  return useMemo(() => {
-    if (error) return { status: 'ERROR' as const, error, results: [], portfolio: null, span: null };
-    if (!candles) return { status: 'LOADING' as const, error: null, results: [], portfolio: null, span: null };
-
-    const results = FIXTURE_PAIRS.filter((p) => symbols.includes(p.symbol)).map((p) =>
-      backtest(candles.get(p.symbol)!, p.symbol, '1H', filters),
-    );
-
-    const all = [...candles.values()].flat();
-    const span = all.length
-      ? { from: Math.min(...all.map((c) => c.time)), to: Math.max(...all.map((c) => c.time)) }
-      : null;
-
-    return { status: 'READY' as const, error: null, results, portfolio: combine(results), span };
-  }, [candles, error, symbols, filters]);
-}

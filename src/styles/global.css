@@ -1530,3 +1530,76 @@ select.input {
   outline: 2px solid var(--mint-glow);
   outline-offset: 2px;
 }
+
+/* ── per-pair result strips on the signals page ──────────────────────────
+   A grid of cards, one per pair, each showing its last dozen outcomes as a
+   row of small badges. Sized so a phone shows one card per row and a desktop
+   shows three or four without the badges ever wrapping mid-strip. */
+.pair-strip-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.pair-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: var(--panel-2, rgba(255, 255, 255, 0.02));
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pair-strip:hover {
+  border-color: var(--accent);
+}
+
+.pair-strip.on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.pair-strip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pair-strip-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+/* Monospace and fixed width so the strip reads as a column of results
+   rather than as ragged text. */
+.result-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.14);
+}
+
+.pair-strip-foot {
+  font-size: 12px;
+}
+
+/* The three take-profits stacked in one cell, each shown banked or not. */
+.target-list {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}

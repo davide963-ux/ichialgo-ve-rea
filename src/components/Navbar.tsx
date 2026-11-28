@@ -5,8 +5,7 @@ import { MarketStatus } from './MarketStatus';
 
 const LINKS = [
   { to: '/', label: 'Dashboard', end: true },
-  { to: '/history', label: 'History' },
-  { to: '/backtest', label: 'Backtest' },
+  { to: '/history', label: 'Signals' },
   { to: '/calculator', label: 'Calculator' },
 ];
 

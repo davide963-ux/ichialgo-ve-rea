@@ -36,7 +36,12 @@ export interface TradePlan {
   direction: Direction;
   entry: number;
   stop: number;
+  /** The furthest target: what the stated risk/reward refers to. */
   target: number;
+  /** All three, nearest first, rounded to prices a broker accepts. */
+  targets: number[];
+  /** How far each one is from entry, in pips, from the rounded prices. */
+  targetPipsEach: number[];
   stopPips: number;
   targetPips: number;
   /** Target distance ÷ stop distance, from the rounded prices actually used. */
@@ -73,7 +78,10 @@ export interface TicketLevels {
   direction: Direction;
   entry: number;
   stop: number;
+  /** The furthest target: what the stated risk/reward refers to. */
   target: number;
+  /** All three, nearest first, rounded like the rest. */
+  targets: number[];
   /**
    * Price at which the stop moves to entry, rounded like the rest, or null
    * when the rule is off. Rounded HERE rather than at each caller for the
@@ -102,11 +110,20 @@ export function ticketLevels(signal: IchimokuSignal): TicketLevels | null {
    * type forbids it downstream, so it is enforced where they are built.
    */
   const usable = (v: number | null): v is number => v !== null && Number.isFinite(v);
+  /**
+   * Fall back to the single target when `targets` is absent. A signal from
+   * the current detector always has all three, but a row read back from
+   * before scaling out existed has only `target` — and a ticket built from
+   * one is still a valid ticket for the trade that was actually taken.
+   */
+  const targets = (signal.targets ?? [signal.target]).filter(usable).map(round);
+  if (targets.length === 0) return null;
+
   const breakEven = usable(signal.breakEven) && usable(signal.breakEvenStop) ? round(signal.breakEven) : null;
   const breakEvenStop =
     breakEven !== null && usable(signal.breakEvenStop) ? round(signal.breakEvenStop) : null;
 
-  return { direction: signal.direction, entry, stop, target, breakEven, breakEvenStop };
+  return { direction: signal.direction, entry, stop, target, targets, breakEven, breakEvenStop };
 }
 
 export function planFromSignal(
@@ -156,6 +173,8 @@ export function planFromSignal(
     targetPips: targetDistance / pip,
     riskReward: stopDistance > 0 ? targetDistance / stopDistance : 0,
     rangePips: signal.rangePips,
+    targets: levels.targets,
+    targetPipsEach: levels.targets.map((t) => Math.abs(t - entry) / pip),
     breakEven: levels.breakEven,
     breakEvenPips: levels.breakEven === null ? null : Math.abs(levels.breakEven - entry) / pip,
     breakEvenStop: levels.breakEvenStop,

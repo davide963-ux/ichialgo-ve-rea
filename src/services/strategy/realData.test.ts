@@ -21,7 +21,7 @@ import eurusd from '../../../fixtures/market/EURUSD_1H.csv?raw';
 import gbpusd from '../../../fixtures/market/GBPUSD_1H.csv?raw';
 import usdcad from '../../../fixtures/market/USDCAD_1H.csv?raw';
 import usdjpy from '../../../fixtures/market/USDJPY_1H.csv?raw';
-import { BARS_PER_FIXTURE } from '../../hooks/useBacktest';
+import { BARS_PER_FIXTURE } from '../../config/fixtures';
 import { ICHIMOKU } from '../../config/ichimokuStrategy';
 import { pipSize } from '../../lib/pips';
 import type { Candle } from '../marketData';

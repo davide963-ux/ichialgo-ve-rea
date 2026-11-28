@@ -48,7 +48,10 @@ export interface SignalDraft {
 
 export interface Ticket {
   stop: number;
+  /** The furthest target: what sizes the ticket and the stated risk/reward. */
   target: number;
+  /** All three, nearest first. */
+  targets: readonly number[];
   /** The structure the stop sits beyond: Kijun-sen, or the far cloud edge. */
   stopLevel: number;
   entryType: EntryType;
@@ -80,6 +83,7 @@ export function buildSignal(d: SignalDraft, ticket: Ticket): IchimokuSignal {
     stop: ticket.stop,
     target: ticket.target,
     stopPips: Math.abs(entry - ticket.stop) / pip,
+    targets: ticket.targets,
     stopLevel: ticket.stopLevel,
     breakEven: ticket.breakEven,
     breakEvenStop: ticket.breakEvenStop,
@@ -130,34 +134,66 @@ export function resolveBar(
 /**
  * A position's exit rules, fixed at entry.
  *
+ * THREE TARGETS AND ONE STOP
+ * ──────────────────────────
+ * A signal drops three take-profits and a single stop. Each target closes a
+ * slice of the position — a third apiece — so a trade that reaches the first
+ * one has banked something real and is a WINNER whatever the rest does. That
+ * is the point of scaling out: the commonest path for a trend entry is "went
+ * my way, then came back", and a single all-or-nothing target throws away
+ * every one of those.
+ *
+ * `targets` is ordered nearest-first and `fractions` says how much each one
+ * closes; they are the same length and the fractions sum to 1. Keeping them
+ * as arrays rather than tp1/tp2/tp3 fields means the count is a
+ * configuration choice rather than a shape baked into every consumer.
+ *
  * `breakEven` holds both halves of that rule, or null when it is off: the
  * price that TRIGGERS the move and the price the stop moves TO. One object
  * rather than two nullable fields, so a trigger can never exist without a
  * destination — which would otherwise be a silent way to move a stop to
  * zero.
  *
- * Both are prices, not pip counts, so the pair's pip size is converted once
- * where the ticket is built rather than in each of the three places that
- * walk bars.
+ * Every number here is a price, not a pip count, so the pair's pip size is
+ * converted once where the ticket is built rather than in each of the three
+ * places that walk bars.
  */
 export interface ExitRules {
   direction: Direction;
   entry: number;
   /** The stop the trade opened with. */
   stop: number;
-  target: number;
+  /** Take-profits, nearest first. */
+  targets: readonly number[];
+  /** What share of the position each target closes. Sums to 1. */
+  fractions: readonly number[];
   breakEven: { trigger: number; stop: number } | null;
 }
 
 /** What changes bar by bar while the position is open. */
 export interface ExitState {
-  /** The stop actually working: the original, or `entry` once armed. */
+  /** The stop actually working: the original, or the locked price once armed. */
   stop: number;
   /** Whether the break-even move has happened. */
   movedToBreakEven: boolean;
+  /** How many targets have filled. The position is flat once this is targets.length. */
+  filled: number;
 }
 
-export const openExit = (rules: ExitRules): ExitState => ({ stop: rules.stop, movedToBreakEven: false });
+export const openExit = (rules: ExitRules): ExitState => ({
+  stop: rules.stop,
+  movedToBreakEven: false,
+  filled: 0,
+});
+
+/** One slice of the position leaving, and at what price. */
+export interface Fill {
+  /** 'tp1'…'tpN' by index, or the stop that closed the remainder. */
+  at: string;
+  price: number;
+  /** Share of the ORIGINAL position this fill closed. */
+  fraction: number;
+}
 
 /**
  * Advance one bar of an open position.
@@ -172,32 +208,57 @@ export const openExit = (rules: ExitRules): ExitState => ({ stop: rules.stop, mo
  * So the trigger bar is still resolved against the ORIGINAL stop, and the
  * tighter stop applies from the following bar. The destination is a pip the
  * far side of the entry rather than the entry itself, so a scratch covers
- * the spread instead of paying it. That is the conservative
- * reading of the rule the user asked for: it refuses the scratch and books
- * the full loss whenever the ambiguity exists, which means the measured
- * benefit of break-even is an UNDERSTATEMENT rather than a flattering
- * number. Arming within the trigger bar would let the backtest decide an
- * intrabar path in the rule's favour, which is the same class of mistake as
- * filling a limit order the bar never reached.
+ * the spread instead of paying it. That is the conservative reading: it
+ * refuses the scratch and books the full loss whenever the ambiguity exists,
+ * which means the measured benefit of break-even is an UNDERSTATEMENT.
  *
- * The stop is still checked before the target, for the same reason it always
- * was: a bar covering both cannot be ordered either.
+ * THE SAME IGNORANCE DECIDES THE STOP-VERSUS-TARGET RACE
+ * ─────────────────────────────────────────────────────
+ * A bar that reaches both the stop and a target is read as the stop, for the
+ * WHOLE remaining position. Not "the first target filled and then the rest
+ * stopped" — that is a story about intrabar order, and the candle does not
+ * tell one. The alternative invents winners on exactly the bars where it
+ * pays most to invent them.
+ *
+ * A bar that reaches several targets and no stop fills all of them: price
+ * cannot trade through the third without trading through the first, so that
+ * is arithmetic rather than a guess.
  */
 export function stepExit(
   bar: Candle,
   rules: ExitRules,
   state: ExitState,
-): { exit: 'tp' | 'sl' | 'be' | null; price: number; state: ExitState } {
+): { fills: Fill[]; done: boolean; state: ExitState } {
   const long = rules.direction === 'LONG';
+  const remaining = rules.fractions.slice(state.filled).reduce((a, b) => a + b, 0);
 
   if (long ? bar.low <= state.stop : bar.high >= state.stop) {
-    // Scratched at the locked-in price, or stopped out for a real loss. They
-    // are different outcomes and the history records them apart, because
-    // "how many losses did break-even avoid" cannot be answered otherwise.
-    return { exit: state.movedToBreakEven ? 'be' : 'sl', price: state.stop, state };
+    return {
+      fills: [
+        {
+          at: state.movedToBreakEven ? 'be' : 'sl',
+          price: state.stop,
+          fraction: remaining,
+        },
+      ],
+      done: true,
+      state,
+    };
   }
-  if (long ? bar.high >= rules.target : bar.low <= rules.target) {
-    return { exit: 'tp', price: rules.target, state };
+
+  // Every target this bar reached, in order. Reaching the far one means the
+  // near one was traded through on the way.
+  const fills: Fill[] = [];
+  let filled = state.filled;
+  while (
+    filled < rules.targets.length &&
+    (long ? bar.high >= rules.targets[filled]! : bar.low <= rules.targets[filled]!)
+  ) {
+    fills.push({ at: `tp${filled + 1}`, price: rules.targets[filled]!, fraction: rules.fractions[filled]! });
+    filled++;
+  }
+  if (fills.length > 0) {
+    return { fills, done: filled >= rules.targets.length, state: { ...state, filled } };
   }
 
   if (
@@ -205,8 +266,30 @@ export function stepExit(
     rules.breakEven !== null &&
     (long ? bar.high >= rules.breakEven.trigger : bar.low <= rules.breakEven.trigger)
   ) {
-    return { exit: null, price: bar.close, state: { stop: rules.breakEven.stop, movedToBreakEven: true } };
+    return {
+      fills: [],
+      done: false,
+      state: { ...state, stop: rules.breakEven.stop, movedToBreakEven: true },
+    };
   }
 
-  return { exit: null, price: bar.close, state };
+  return { fills: [], done: false, state };
 }
+
+/**
+ * How a finished (or abandoned) trade is labelled, from the fills it took.
+ *
+ * The furthest point reached, because that is the question a reader has:
+ * 'tp2' means the first two targets banked and the remainder came off at the
+ * stop. **Any target at all makes it a winner** — a trade that reached tp1
+ * and then gave the rest back still took money out of the market, and
+ * calling it a loss because the last third stopped would misdescribe it.
+ */
+export function outcomeOf(fills: readonly Fill[]): string {
+  const tps = fills.filter((f) => f.at.startsWith('tp'));
+  if (tps.length > 0) return tps[tps.length - 1]!.at;
+  return fills[0]?.at ?? 'open';
+}
+
+/** True for any outcome that banked at least one target. */
+export const isWin = (outcome: string): boolean => outcome.startsWith('tp');

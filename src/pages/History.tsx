@@ -33,6 +33,7 @@
  */
 import { useMemo, useState } from 'react';
 import { MetricCard } from '../components/MetricCard';
+import { PairResultStrip, summarisePairs } from '../components/PairResultStrip';
 import { useSignalHistory, type StoredSignal } from '../hooks/useSignalHistory';
 import { formatNumber } from '../lib/format';
 
@@ -52,7 +53,10 @@ const stamp = (seconds: number) =>
 /** How a result reads, and which colour it gets. */
 const RESULT: Record<StoredSignal['result'], { label: string; tone: string; hint: string }> = {
   open: { label: 'OPEN', tone: '', hint: 'price has not reached the stop or the target yet' },
-  tp: { label: 'TP', tone: 'pos', hint: 'closed at the target' },
+  tp: { label: 'TP', tone: 'pos', hint: 'closed at the target (single-target rule)' },
+  tp1: { label: 'TP1', tone: 'pos', hint: 'first target banked, the remainder stopped' },
+  tp2: { label: 'TP2', tone: 'pos', hint: 'two targets banked, the remainder stopped' },
+  tp3: { label: 'TP3', tone: 'pos', hint: 'all three targets — fully out in profit' },
   sl: { label: 'SL', tone: 'neg', hint: 'closed at the stop, for the full risk' },
   be: {
     label: 'BE',
@@ -91,6 +95,8 @@ export function History() {
   );
   const shown = showAll ? filtered : filtered.slice(0, ROWS);
 
+  const pairSummaries = useMemo(() => summarisePairs(signals), [signals]);
+
   const totals = useMemo(
     () =>
       stats.reduce(
@@ -113,7 +119,10 @@ export function History() {
           <h1>Signal history</h1>
           <p className="page-sub">
             Every breakout and pullback the scanner recorded, with the ticket it implied and what price did next.
-            Written by the server on a schedule, so it keeps running when this page is closed.
+            Written by the server on a schedule, so it keeps running when this page is closed. Pick a pair to see
+            just its results. <strong>Three take-profits and one stop</strong>: a third of the position comes off
+            at each target, so <strong>TP1</strong> already means the trade took money out of the market, whatever
+            the last third did.
           </p>
         </div>
         {status === 'READY' && configured && (
@@ -189,7 +198,24 @@ export function History() {
           <section className="panel">
             <div className="panel-head">
               <div>
-                <h2 className="panel-title">By pair</h2>
+                <h2 className="panel-title">Recent results, pair by pair</h2>
+                <span className="panel-sub">
+                  The last dozen outcomes for each pair, oldest first, so a streak looks like one.{' '}
+                  <strong>3</strong> / <strong>2</strong> / <strong>1</strong> is how many targets banked,{' '}
+                  <strong>=</strong> a scratch at break-even, <strong>×</strong> the full stop. Click a pair to
+                  filter everything below to it.
+                </span>
+              </div>
+            </div>
+            <div className="panel-body">
+              <PairResultStrip pairs={pairSummaries} selected={symbol} onSelect={setSymbol} />
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <h2 className="panel-title">By pair, totalled</h2>
                 <span className="panel-sub">
                   Net pips is per pair and never summed: a JPY pip and a EUR/USD pip are different amounts of money, so
                   one overall total would be a sum of unlike things. Figures exclude spread.
@@ -299,7 +325,9 @@ export function History() {
                     <th>SIDE</th>
                     <th className="num">ENTRY</th>
                     <th className="num">STOP</th>
-                    <th className="num">TARGET</th>
+                    <th className="num" title="The three take-profits, nearest first. A third of the position comes off at each.">
+                      TARGETS
+                    </th>
                     <th className="num">SCORE</th>
                     <th>RESULT</th>
                     <th className="num">STOP PIPS</th>
@@ -327,7 +355,28 @@ export function History() {
                         </td>
                         <td className="num">{s.entry === null ? '—' : formatNumber(s.entry, 5)}</td>
                         <td className="num muted">{s.stop_loss === null ? '—' : formatNumber(s.stop_loss, 5)}</td>
-                        <td className="num muted">{s.take_profit === null ? '—' : formatNumber(s.take_profit, 5)}</td>
+                        <td className="num muted">
+                          {s.targets && s.targets.length > 0 ? (
+                            /* Each target is marked as banked or not, so the
+                               row says how far the trade got rather than
+                               leaving the reader to compare prices. */
+                            <span className="target-list">
+                              {s.targets.map((t, n) => (
+                                <span
+                                  key={t}
+                                  className={n < (s.targets_hit ?? 0) ? 'pos' : 'muted'}
+                                  title={`TP${n + 1}${n < (s.targets_hit ?? 0) ? ' — banked' : ''}`}
+                                >
+                                  {formatNumber(t, 5)}
+                                </span>
+                              ))}
+                            </span>
+                          ) : s.take_profit === null ? (
+                            '—'
+                          ) : (
+                            formatNumber(s.take_profit, 5)
+                          )}
+                        </td>
                         <td className="num muted">
                           {s.score === null ? '—' : `${s.score}/${s.checks_total ?? '?'}`}
                         </td>

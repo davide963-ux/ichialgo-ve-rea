@@ -16,6 +16,7 @@ const signal = (over: Partial<IchimokuSignal> = {}): IchimokuSignal => ({
   entry: 1.1,
   stop: 1.097,
   target: 1.106,
+  targets: [1.102, 1.104, 1.106],
   stopPips: 30,
   rangePips: 75,
   entryType: 'pullback',

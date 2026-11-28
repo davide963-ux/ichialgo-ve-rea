@@ -77,9 +77,19 @@ export function TradePlanCard({ signal, plan }: { signal: IchimokuSignal; plan: 
           </div>
         )}
         <div>
-          <dt>Take profit</dt>
+          <dt>Take profits</dt>
           <dd className="num pos">
-            {formatPrice(signal.symbol, plan.target)} <span className="muted">· {formatNumber(plan.targetPips, 1)} pips</span>
+            {/* Three of them, a third of the position at each. The first is
+                what makes the trade a winner; the third is what the stated
+                risk/reward refers to. */}
+            <span className="target-list">
+              {plan.targets.map((t, n) => (
+                <span key={t}>
+                  TP{n + 1} {formatPrice(signal.symbol, t)}{' '}
+                  <span className="muted">· {formatNumber(plan.targetPipsEach[n] ?? 0, 1)} pips</span>
+                </span>
+              ))}
+            </span>
           </dd>
         </div>
         <div>

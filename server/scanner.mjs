@@ -269,6 +269,7 @@ export function signalRow(signal, detectedAt) {
     stop_loss: stop,
     take_profit: target,
     stop_pips: Math.abs(entry - stop) / pipSize(signal.symbol),
+    targets: levels.targets,
     break_even: levels.breakEven,
     break_even_stop: levels.breakEvenStop,
 
@@ -327,14 +328,28 @@ export function resolveOpenTrade(trade, candles) {
     direction: trade.direction,
     entry: Number(trade.entry),
     stop: Number(trade.stop_loss),
-    target: Number(trade.take_profit),
+    /**
+     * The three targets as they were SET, from the row. Falling back to the
+     * single take_profit keeps rows written before scaling-out resolvable:
+     * they ran to one target and they resolve against one.
+     */
+    targets: Array.isArray(trade.targets) && trade.targets.length > 0
+      ? trade.targets.map(Number)
+      : [Number(trade.take_profit)],
     breakEven:
       trade.break_even === null || trade.break_even === undefined ||
       trade.break_even_stop === null || trade.break_even_stop === undefined
         ? null
         : { trigger: Number(trade.break_even), stop: Number(trade.break_even_stop) },
   };
+  rules.fractions =
+    rules.targets.length === 1 ? [1] : rules.targets.map(() => 1 / rules.targets.length);
+
   let state = openExit(rules);
+  /** Pips already banked at targets, weighted by the slice each closed. */
+  let banked = 0;
+  let hit = 0;
+  let last = null;
 
   for (let i = entryIndex + 1; i < candles.length; i++) {
     const bar = candles[i];
@@ -342,17 +357,27 @@ export function resolveOpenTrade(trade, candles) {
     // so it is NOT skipped. `complete` only matters for indicator warm-up.
     const stepped = stepExit(bar, rules, state);
     state = stepped.state;
-    const { exit, price } = stepped;
-    if (exit === null) continue;
-    return {
-      result: exit,
-      exitPrice: price,
-      exitAt: bar.time,
-      barsHeld: i - entryIndex,
+
+    for (const fill of stepped.fills) {
       // Raw pips, before spread. The backtest charges a spread because it is
       // asking "would this have been profitable"; the history is recording
       // what price did, and a broker's spread is not part of that.
-      resultPips: pipsOf(trade.symbol, trade.direction, Number(trade.entry), rules.stop, price, 0),
+      const slice = pipsOf(trade.symbol, trade.direction, Number(trade.entry), rules.stop, fill.price, 0);
+      if (slice !== null) banked += slice * fill.fraction;
+      if (fill.at.startsWith('tp')) hit++;
+      last = fill;
+    }
+
+    if (!stepped.done) continue;
+    return {
+      // How FAR it got. Any target at all is a win, so a trade that banked
+      // tp1 and had the rest stopped is recorded as tp1, not as a stop-out.
+      result: hit > 0 ? `tp${hit}` : last.at,
+      exitPrice: last.price,
+      exitAt: bar.time,
+      barsHeld: i - entryIndex,
+      targetsHit: hit,
+      resultPips: banked,
     };
   }
   return null;

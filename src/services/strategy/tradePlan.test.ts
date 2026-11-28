@@ -30,7 +30,11 @@ const CLEAN_CHECKS = Array.from({ length: 5 }, (_, i) => ({
   required: true,
 }));
 
-/** A long on EUR/USD: entry 1.0850, 30-pip stop, 60-pip target. */
+/**
+ * A long on EUR/USD: entry 1.0850, 30-pip stop, and three targets at 30, 60
+ * and 90 pips — 1R, 2R and 3R, a third of the position at each. `target` is
+ * the furthest, which is what the stated risk/reward refers to.
+ */
 const signal = (over: Partial<IchimokuSignal> = {}): IchimokuSignal => {
   const base: IchimokuSignal = {
     id: 'ichimoku|EUR/USD|30M|1000',
@@ -44,7 +48,8 @@ const signal = (over: Partial<IchimokuSignal> = {}): IchimokuSignal => {
     kumo: 'above',
     entry: 1.085,
     stop: 1.085 - 30 * PIP,
-    target: 1.085 + 60 * PIP,
+    target: 1.085 + 90 * PIP,
+    targets: [1.085 + 30 * PIP, 1.085 + 60 * PIP, 1.085 + 90 * PIP],
     stopPips: 30,
     rangePips: 75,
     entryType: 'pullback',
@@ -97,7 +102,10 @@ describe('planFromSignal', () => {
     expect(plan.direction).toBe('LONG');
     expect(plan.entry).toBe(1.085);
     expect(plan.stopPips).toBeCloseTo(30, 6);
-    expect(plan.targetPips).toBeCloseTo(60, 6);
+    expect(plan.targetPips).toBeCloseTo(90, 6);
+    expect(plan.targetPipsEach).toHaveLength(3);
+    expect(plan.targetPipsEach[0]).toBeCloseTo(30, 6);
+    expect(plan.targetPipsEach[2]).toBeCloseTo(90, 6);
     expect(plan.riskReward).toBeCloseTo(ICHIMOKU.rewardMultiple, 6);
     expect(plan.rangePips).toBe(75);
   });
@@ -116,7 +124,7 @@ describe('planFromSignal', () => {
     expect(plan.riskAmount).toBe(100);
     expect(plan.lots).toBeCloseTo(0.33, 2);
     expect(plan.potentialLoss!).toBeLessThanOrEqual(100);
-    expect(plan.potentialProfit!).toBeCloseTo(plan.potentialLoss! * 2, 6);
+    expect(plan.potentialProfit!).toBeCloseTo(plan.potentialLoss! * ICHIMOKU.rewardMultiple, 6);
   });
 
   /**
@@ -221,7 +229,7 @@ describe('calculatorLink', () => {
     const link = calculatorLink('EUR/USD', plan);
     expect(link).toContain('entry=1.08500');
     expect(link).toContain('sl=1.08200');
-    expect(link).toContain('tp=1.09100');
+    expect(link).toContain('tp=1.09400');
     expect(link).not.toMatch(/\d{7,}/);
   });
 });

@@ -108,6 +108,11 @@ export interface IchimokuSignal {
   /** |entry − stop| in pips. */
   stopPips: number;
   /** The structure the stop sits beyond: Kijun-sen, or the far cloud edge. */
+  /**
+   * The three take-profits, nearest first. `target` above is the furthest of
+   * them, kept separate because it is what the ticket is sized against.
+   */
+  targets: readonly number[];
   stopLevel: number;
   /**
    * Price that triggers the break-even move, or null when the rule is off.
@@ -192,7 +197,10 @@ export interface IchimokuLevel {
     entry: number;
     /** The stop as it stands now: the original, or entry once armed. */
     stop: number;
-    target: number;
+    /** The three take-profits, nearest first. */
+    targets: readonly number[];
+    /** How many of them have already banked a slice of the position. */
+    filled: number;
     /** True once the stop has been pulled up (or down) to the entry price. */
     movedToBreakEven: boolean;
     barTime: number;

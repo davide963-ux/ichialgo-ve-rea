@@ -4,7 +4,6 @@ import { DEFAULT_TIMEFRAME, isTimeframe } from './config/timeframes';
 import { useMarketDataConnection } from './hooks/useMarketData';
 import { useStrategyEngine } from './hooks/useSignals';
 import { CalculatorPage } from './pages/CalculatorPage';
-import { Backtest } from './pages/Backtest';
 import { Dashboard } from './pages/Dashboard';
 import { History } from './pages/History';
 import { NotFound } from './pages/NotFound';
@@ -59,12 +58,17 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/pair/:slug" element={<PairPage />} />
-          <Route path="/backtest" element={<Backtest />} />
           <Route path="/history" element={<History />} />
           <Route path="/calculator" element={<CalculatorPage />} />
           {/* Routes that existed only to show strategy output. Redirected
               rather than 404'd, so old links and bookmarks still land.
               /history is no longer among them — it is a real page again. */}
+          {/* The backtest page is gone. What it showed — the strategy
+              replayed over checked-in candles — is a measurement tool, and
+              it now lives in the tests and the README rather than in the
+              product. What a reader actually wants from this site is what
+              the strategy has SAID, per pair, which is /history. */}
+          <Route path="/backtest" element={<Navigate to="/history" replace />} />
           <Route path="/results" element={<Navigate to="/history" replace />} />
           <Route path="/performance" element={<Navigate to="/history" replace />} />
           <Route path="/equity" element={<Navigate to="/" replace />} />

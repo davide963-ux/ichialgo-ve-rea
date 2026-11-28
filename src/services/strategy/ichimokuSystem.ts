@@ -236,7 +236,9 @@ function levelAt(
           // The stop as it stands NOW, which is the entry once break-even has
           // armed — showing the original would misstate the live risk.
           stop: position.state.stop,
-          target: position.rules.target,
+          targets: position.rules.targets,
+          /** How many of them have already banked. */
+          filled: position.state.filled,
           movedToBreakEven: position.state.movedToBreakEven,
           barTime: position.barTime,
         }
@@ -290,6 +292,13 @@ export function analyseIchimoku(
     const entry = f.bar.close;
     const risk = Math.abs(entry - stop);
     if (risk <= 0) return null;
+    /**
+     * Three targets at fixed multiples of the risk, nearest first. The
+     * furthest is what `rewardMultiple` names and what sizes the ticket; the
+     * nearer two exist so a trade that goes your way and comes back has
+     * banked something rather than nothing.
+     */
+    const targets = config.targetMultiples.map((m) => (long ? entry + risk * m : entry - risk * m));
     const target = long ? entry + risk * config.rewardMultiple : entry - risk * config.rewardMultiple;
     /**
      * Break-even arms a fixed number of pips into profit and moves the stop
@@ -318,6 +327,7 @@ export function analyseIchimoku(
         {
           stop,
           target,
+          targets,
           stopLevel,
           entryType: kind,
           breakEven: breakEven?.trigger ?? null,
@@ -326,7 +336,14 @@ export function analyseIchimoku(
       ),
     );
     // The pair is now committed, and stays that way until price decides.
-    const rules: ExitRules = { direction, entry, stop, target, breakEven };
+    const rules: ExitRules = {
+      direction,
+      entry,
+      stop,
+      targets,
+      fractions: config.targetFractions,
+      breakEven,
+    };
     return { rules, state: openExit(rules), at: f.i, barTime: f.bar.time, kind };
   };
 
@@ -351,10 +368,15 @@ export function analyseIchimoku(
       // deciding it against a bar it never held.
       if (i > position.at) {
         const held = position;
-        const { exit, state } = stepExit(f.bar, held.rules, held.state);
-        // A break-even exit frees the pair exactly as a stop or target does:
-        // the money is no longer committed, whatever the outcome was called.
-        if (exit !== null) position = null;
+        const { done, state } = stepExit(f.bar, held.rules, held.state);
+        /**
+         * The pair is free when the position is FLAT, not when the first
+         * target fills. A partially scaled-out trade still has money in the
+         * market and still has a stop that can be hit, so taking a new
+         * signal on top of it would be holding two positions on one pair —
+         * the thing one-trade-per-pair exists to prevent.
+         */
+        if (done) position = null;
         else held.state = state;
       }
 

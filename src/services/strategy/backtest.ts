@@ -97,12 +97,21 @@ import type { Direction, EntryType, IchimokuSignal } from './types';
 export { resolveBar } from './signalTicket';
 
 /**
- * 'be' is a stop that was moved to the entry price and then hit: the trade
- * gave back its open profit but not the risk. It is kept apart from 'sl'
- * because "how many losses did break-even avoid" cannot be answered from a
- * pip total — both come out slightly negative once the spread is paid.
+ * How far a trade got, which is more than "did it win".
+ *
+ *   tp1 / tp2 / tp3  the furthest target it banked. ANY of them is a win:
+ *                    a third of the position came off in profit, and the
+ *                    remainder stopping out later does not undo that.
+ *   be               no target; the stop had moved past the entry, so the
+ *                    open profit went back and the risk did not.
+ *   sl               no target; the full risk.
+ *   open             still running when the data ended.
+ *
+ * 'be' is kept apart from 'sl' because "how many losses did break-even
+ * avoid" cannot be answered from a pip total — both land near zero once the
+ * spread is paid.
  */
-export type BacktestExit = 'tp' | 'sl' | 'be' | 'open';
+export type BacktestExit = 'tp1' | 'tp2' | 'tp3' | 'sl' | 'be' | 'open';
 
 export interface BacktestTrade {
   id: string;
@@ -112,12 +121,21 @@ export interface BacktestTrade {
   entryTime: number;
   entry: number;
   stop: number;
+  /** The furthest target. The nearer two are on `targets`. */
   target: number;
+  targets: readonly number[];
   exit: BacktestExit;
   /** Null while the trade never closed. */
   exitTime: number | null;
+  /**
+   * The price of the LAST fill. With three targets a trade has up to three
+   * exits, so this is where the final slice came off rather than "the" exit
+   * price; `pips` is the blended result and is the number to read.
+   */
   exitPrice: number | null;
   barsHeld: number;
+  /** How many targets banked: 0–3. */
+  targetsHit: number;
   /**
    * Net result in pips, after cost. Null for a trade still open at the end.
    * Signed: positive is a gain in the trade's own direction.
@@ -285,7 +303,15 @@ export function backtest(
   /** Signals consumed but untradeable: see the ticketLevels branch below. */
   let unusableTicket = 0;
 
-  let open: (BacktestTrade & { entryIndex: number; rules: ExitRules; state: ExitState }) | null = null;
+  /**
+   * `banked` accumulates the pips already taken off at targets, weighted by
+   * the slice each one closed. A scaled-out trade has no single exit price,
+   * so the result is built up fill by fill rather than computed once at the
+   * end from one number.
+   */
+  let open:
+    | (BacktestTrade & { entryIndex: number; rules: ExitRules; state: ExitState; banked: number })
+    | null = null;
   let next = 0; // index into `eligible`
 
   for (let i = 0; i < candles.length; i++) {
@@ -296,17 +322,36 @@ export function backtest(
     // one, or a stop-out and an entry get booked from one candle. Rule 2:
     // the entry bar itself is never offered, so `i > entryIndex`.
     if (open !== null && i > open.entryIndex) {
-      const { exit, price, state } = stepExit(bar, open.rules, open.state);
+      const { fills, done, state } = stepExit(bar, open.rules, open.state);
       open.state = state;
-      if (exit !== null) {
-        open.exit = exit;
+
+      for (const fill of fills) {
+        // Each slice pays its own share of the spread, because each one is
+        // its own round trip out of the market.
+        const slice = pipsOf(symbol, open.direction, open.entry, open.rules.stop, fill.price, cost);
+        if (slice !== null) open.banked += slice * fill.fraction;
+        if (fill.at.startsWith('tp')) open.targetsHit++;
+        open.exitPrice = fill.price;
+      }
+
+      if (fills.length > 0) {
         open.exitTime = bar.time;
-        open.exitPrice = price;
         open.barsHeld = i - open.entryIndex;
-        // `rules.stop` is the ORIGINAL stop, which is what sizes the risk —
-        // pipsOf only uses it to reject a degenerate ticket, and the trade's
-        // risk never changes just because the stop was pulled up.
-        open.pips = pipsOf(symbol, open.direction, open.entry, open.rules.stop, price, cost);
+        /**
+         * The FURTHEST point reached, not the last fill. A trade that banked
+         * tp1 and then had its remainder stopped is a tp1: a third of the
+         * position came off in profit and the stop does not undo that.
+         * Labelling it 'sl' would turn a partial winner into a loser in
+         * every count on the page.
+         */
+        open.exit =
+          open.targetsHit > 0
+            ? (`tp${open.targetsHit}` as BacktestExit)
+            : (fills[fills.length - 1]!.at as BacktestExit);
+      }
+
+      if (done) {
+        open.pips = open.banked;
         trades.push(open);
         open = null;
       }
@@ -345,7 +390,8 @@ export function backtest(
             direction: levels.direction,
             entry: levels.entry,
             stop: levels.stop,
-            target: levels.target,
+            targets: levels.targets,
+            fractions: (filters.config ?? ICHIMOKU).targetFractions,
             breakEven:
               levels.breakEven !== null && levels.breakEvenStop !== null
                 ? { trigger: levels.breakEven, stop: levels.breakEvenStop }
@@ -354,6 +400,8 @@ export function backtest(
           open = {
             rules,
             state: openExit(rules),
+            banked: 0,
+            targetsHit: 0,
             id: signal.id,
             symbol,
             timeframe,
@@ -363,6 +411,7 @@ export function backtest(
             entry: levels.entry,
             stop: levels.stop,
             target: levels.target,
+            targets: levels.targets,
             exit: 'open',
             exitTime: null,
             exitPrice: null,
@@ -382,9 +431,25 @@ export function backtest(
   // Signals left unconsumed at the end were all behind an open position too.
   skippedWhileOpen += eligible.length - next;
 
-  // A trade still open when the data ends is recorded but never counted.
+  /**
+   * A trade still running when the data ends is recorded but never counted.
+   *
+   * Scaling out makes this subtler than it was. A trade can have banked two
+   * targets and still be running on its final third, and the fills above
+   * will have labelled it 'tp2'. It is NOT a tp2 result: it has not
+   * finished, and the last third could still be stopped. So the label goes
+   * back to 'open' and the pips stay null, while `targetsHit` keeps what
+   * actually happened.
+   *
+   * This is also what keeps the scanner and the backtest agreeing: the live
+   * resolver reports nothing until a trade is flat, so a backtest that
+   * published a partial result here would disagree with the stored history
+   * about the same trade.
+   */
   if (open !== null) {
     open.barsHeld = candles.length - 1 - open.entryIndex;
+    open.exit = 'open';
+    open.pips = null;
     trades.push(open);
   }
 
