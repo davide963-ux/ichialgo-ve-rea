@@ -483,3 +483,94 @@ run('migrating a database that already holds the old strategy’s rows', () => {
     expect(Number((await pool.query('select count(*) from signals')).rows[0].count)).toBe(2);
   });
 });
+
+/**
+ * The one-off wipe, 0008.
+ *
+ * A migration that DELETES production rows is worth a test of its own, for
+ * two reasons. It has to empty the table it is pointed at, or the request it
+ * answers was not carried out — and it has to leave the archive behind, or
+ * the decision becomes unrecoverable the moment it runs. Both are checked
+ * against a schema built by the real migration chain rather than by hand.
+ */
+run('wiping the stored signals', () => {
+  let pool;
+  let restore;
+  const env = { DATABASE_URL: URL_ };
+
+  /** A minimal valid row; this block has its own, out of the first one's scope. */
+  const row = (over = {}) => ({
+    id: 'x',
+    strategy: 'ichimoku',
+    symbol: 'EUR/USD',
+    timeframe: '30M',
+    bar_time: 1_700_000_000,
+    detected_at: 1_700_000_060,
+    source: 'candle',
+    kumo: 'above',
+    kijun: 1.0998,
+    distance_pips: 2,
+    range_pips: 75,
+    direction: 'LONG',
+    entry: 1.1,
+    stop_loss: 1.097,
+    take_profit: 1.106,
+    targets: [1.102, 1.104, 1.106],
+    stop_pips: 30,
+    result: 'open',
+    ...over,
+  });
+
+  const read = (name) => readFileSync(join(migrationsDir, name), 'utf8');
+  const chain = (upTo) =>
+    readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql') && f <= upTo)
+      .sort()
+      .map((name) => ({ name, text: read(name) }));
+
+  beforeAll(async () => {
+    pool = await createSchemaPool(URL_, 'test_wipe');
+    restore = setDriver(() => pgDriver(pool));
+  });
+
+  afterAll(async () => {
+    if (restore) setDriver(restore);
+    resetClient();
+    await pool?.end();
+  });
+
+  it('empties the table and keeps a copy of what it removed', async () => {
+    // Everything up to but NOT including the wipe.
+    await migrate(chain('0007_three_targets.sql'), env);
+
+    await recordSignals(
+      [row({ id: 'a' }), row({ id: 'b', bar_time: 1_700_000_100, result: 'tp2' })],
+      env,
+    );
+    expect(await recentSignals({}, env)).toHaveLength(2);
+
+    const ran = await migrate(chain('0008_wipe_signals.sql'), env);
+    expect(ran).toEqual(['0008_wipe_signals.sql']);
+
+    // Nothing left to read, and nothing left open for the resolver to carry.
+    expect(await recentSignals({}, env)).toEqual([]);
+    expect(await openTrades(env)).toEqual([]);
+
+    // But the rows still exist, so the decision can be taken back.
+    const kept = await pool.query('select id from signals_archive_2026_11_28 order by id');
+    expect(kept.rows.map((r) => r.id)).toEqual(['a', 'b']);
+  });
+
+  /**
+   * The failure that would matter most: a wipe that ran again would delete
+   * the fresh history as fast as the scanner wrote it. schema_migrations is
+   * what prevents that, so it is asserted rather than assumed.
+   */
+  it('never runs a second time, whatever else is deployed after it', async () => {
+    await recordSignals([row({ id: 'after-the-wipe' })], env);
+
+    const again = await migrate(chain('0008_wipe_signals.sql'), env);
+    expect(again, 'the wipe must not re-apply').toEqual([]);
+    expect((await recentSignals({}, env)).map((r) => r.id)).toEqual(['after-the-wipe']);
+  });
+});
