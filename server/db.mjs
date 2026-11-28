@@ -379,7 +379,10 @@ export async function openTrades(env = process.env) {
     select id, symbol, timeframe, direction, entry, stop_loss, take_profit, stop_pips,
            -- Needed to replay the break-even move when the trade is resolved.
            break_even, break_even_stop, targets, targets_hit,
-           extract(epoch from bar_time)::double precision as bar_time
+           -- Not needed to resolve one, but the header card shows it.
+           entry_type,
+           extract(epoch from bar_time)::double precision as bar_time,
+           extract(epoch from detected_at)::double precision as detected_at
     from signals
     where result = 'open'
     order by bar_time asc`;
@@ -387,6 +390,13 @@ export async function openTrades(env = process.env) {
 
 /**
  * Close a trade.
+ *
+ * NO STRATEGY FILTER, unlike every other read in this file, and that is
+ * deliberate. An open trade is a commitment whatever rule produced it: it
+ * has to be resolvable, or the open count grows for ever with positions
+ * nothing is tracking, and it has to be visible in the header card, because
+ * hiding a live position is worse than showing one from a retired rule.
+ * db.test.mjs asserts it.
  *
  * `where result = 'open'` is what makes this safe to call from two scanner
  * invocations at once: whichever lands first closes the trade, the other

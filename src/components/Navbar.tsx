@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
+import { ActiveSignalsCard } from './ActiveSignalsCard';
 import { KumoMark } from './KumoMark';
 import { MarketStatus } from './MarketStatus';
 
@@ -40,6 +41,9 @@ export function Navbar() {
         </nav>
 
         <div className="nav-right">
+          {/* What is running, before how the feed is doing: a position in
+              the market matters more than the connection that found it. */}
+          <ActiveSignalsCard />
           <MarketStatus pill />
           <button
             className="nav-toggle"

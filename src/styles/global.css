@@ -1557,12 +1557,12 @@ select.input {
 }
 
 .pair-strip:hover {
-  border-color: var(--accent);
+  border-color: var(--mint);
 }
 
 .pair-strip.on {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: var(--mint);
+  background: var(--mint-soft);
 }
 
 .pair-strip-head {
@@ -1586,7 +1586,7 @@ select.input {
   justify-content: center;
   width: 18px;
   height: 18px;
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--font-num);
   font-size: 11px;
   line-height: 1;
   border-radius: 4px;
@@ -1602,4 +1602,135 @@ select.input {
   display: flex;
   flex-direction: column;
   line-height: 1.35;
+}
+
+/* ── active-signals card, top right ──────────────────────────────────────
+   A count in the header on every page, with the list behind a click. The
+   panel is absolutely positioned against the card so it hangs below the
+   pill without the header needing to grow. */
+.active-card {
+  position: relative;
+}
+
+.active-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.active-pill:hover,
+.active-pill[aria-expanded='true'] {
+  color: var(--text);
+  border-color: var(--mint);
+}
+
+/* Only coloured when something is actually running — a green dot on an
+   empty card would read as "all good" rather than "nothing open". */
+.active-pill.live {
+  color: var(--text);
+  border-color: var(--green);
+}
+
+.active-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line);
+}
+
+.active-pill.live .active-dot {
+  background: var(--mint);
+  box-shadow: 0 0 0 3px var(--mint-glow);
+}
+
+.active-count {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.active-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: min(320px, calc(100vw - 32px));
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.active-panel-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 8px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+
+.active-empty {
+  margin: 10px 6px 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.active-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.active-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 8px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.active-row:hover {
+  background: rgba(127, 127, 127, 0.1);
+}
+
+.active-row-top,
+.active-row-bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.active-row-bottom {
+  justify-content: space-between;
+}
+
+/* The pill is the first thing dropped when the header runs out of room —
+   the hamburger and the connection state matter more on a phone. */
+@media (max-width: 560px) {
+  .active-word {
+    display: none;
+  }
 }
