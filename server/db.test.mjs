@@ -125,7 +125,12 @@ run('db.mjs against PostgreSQL', () => {
   });
 
   it('inserts a batch and reads it back with the times as epoch seconds', async () => {
-    expect(await recordSignals([row(), row({ id: 'b', symbol: 'USD/JPY', bar_time: 1_700_003_600 })], env)).toBe(2);
+    // The IDS, not a count. The notifier announces exactly this set, so
+    // "which rows were new" is the property worth pinning. See notify.mjs.
+    expect(await recordSignals([row(), row({ id: 'b', symbol: 'USD/JPY', bar_time: 1_700_003_600 })], env)).toEqual([
+      row().id,
+      'b',
+    ]);
     const back = await recentSignals({}, env);
     expect(back).toHaveLength(2);
     // Newest first, and bar_time survives the timestamptz round trip as the
@@ -155,7 +160,8 @@ run('db.mjs against PostgreSQL', () => {
    */
   it('takes a repeated signal exactly once, and does not touch the stored row', async () => {
     await recordSignals([row()], env);
-    expect(await recordSignals([row({ entry: 9.9, score: 1 })], env)).toBe(0);
+    // Empty, so nothing is announced for a signal that was already stored.
+    expect(await recordSignals([row({ entry: 9.9, score: 1 })], env)).toEqual([]);
     const [stored] = await recentSignals({}, env);
     expect(Number(stored.entry)).toBe(1.1);
     expect(Number(stored.score)).toBe(4);
@@ -168,7 +174,7 @@ run('db.mjs against PostgreSQL', () => {
       env,
     );
     // The lookback window reaches back over it on the next run.
-    expect(await recordSignals([row()], env)).toBe(0);
+    expect(await recordSignals([row()], env)).toEqual([]);
     const [stored] = await recentSignals({}, env);
     expect(stored.result).toBe('tp');
     expect(Number(stored.result_pips)).toBe(20);
@@ -395,7 +401,7 @@ run('db.mjs against PostgreSQL', () => {
   });
 
   it('does nothing, rather than throwing, for an empty batch or a null run', async () => {
-    expect(await recordSignals([], env)).toBe(0);
+    expect(await recordSignals([], env)).toEqual([]);
     await expect(finishRun(null, { ok: true, scanned: 0, recorded: 0, resolved: 0, errors: [] }, env)).resolves.toBeUndefined();
   });
 
@@ -538,7 +544,7 @@ run('migrating a database that already holds the old strategy’s rows', () => {
         ],
         env,
       ),
-    ).toBe(1);
+    ).toEqual(['ichimoku|EUR/USD|30M|2000']);
 
     // The reads show the live strategy only, with both rows still on disk.
     expect((await recentSignals({}, env)).map((r) => r.strategy)).toEqual(['ichimoku']);

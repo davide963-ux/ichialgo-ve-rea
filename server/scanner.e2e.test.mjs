@@ -87,6 +87,8 @@ run('runScan end to end', () => {
   let pool;
   let restoreDriver;
   let realFetch;
+  /** Telegram messages the scanner sent during one test. */
+  const sent = [];
   /** Moved by each test to decide how much history "Yahoo" has produced. */
   let window = { from: 0, to: 300 };
 
@@ -139,8 +141,18 @@ run('runScan end to end', () => {
 
   beforeEach(async () => {
     await pool.query('truncate signals, scanner_runs restart identity');
+    sent.length = 0;
     realFetch = globalThis.fetch;
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, init) => {
+      /**
+       * Telegram shares this stub with Yahoo because the scanner uses one
+       * global fetch. Routing on the host keeps the candle assertion below
+       * meaningful: a notification must not be able to satisfy it.
+       */
+      if (String(url).startsWith('https://api.telegram.org/')) {
+        sent.push(JSON.parse(init.body).text);
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
       // The real URL builder still ran; assert it asked for what we expect.
       expect(String(url)).toContain('EURUSD%3DX');
       return { ok: true, status: 200, json: async () => yahooBody(candles.slice(window.from, window.to)) };
@@ -383,5 +395,85 @@ run('runScan end to end', () => {
     expect(out.provider).toBe('yahoo');
     expect(out.yahooParked).toBeNull();
     expect(td, 'Twelve Data must not be touched when Yahoo answers').toBe(0);
+  });
+
+  /**
+   * THE PROPERTY THE WHOLE NOTIFIER DESIGN EXISTS FOR.
+   *
+   * Every run re-reads the last SCAN_LOOKBACK_BARS closed bars and
+   * re-detects every signal in that window, so the detector's output is
+   * NOT "what is new" — on a second run over the same candles it is
+   * identical to the first. A notifier hung off the detector would
+   * re-announce the lot, which on a 48-bar lookback means re-sending up to
+   * a day of stale entries every single scan.
+   *
+   * The announcement is therefore driven by the ids the database actually
+   * inserted. This asserts the consequence end to end, against a real
+   * Postgres: scan, scan again over the same window, and the second run
+   * must say nothing at all.
+   */
+  it('announces each signal once, however many times its bar is re-scanned', async () => {
+    window = { from: 0, to: 300 };
+    const notifyEnv = { ...env, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '42' };
+
+    const first = await runScan({ env: notifyEnv, now: Date.now() });
+    expect(first.recorded).toBeGreaterThan(2);
+    // One message per row that genuinely went in.
+    expect(first.notified).toEqual({ sent: first.recorded, failed: 0 });
+    expect(sent).toHaveLength(first.recorded);
+    expect(sent[0]).toContain('EUR/USD');
+
+    sent.length = 0;
+    const second = await runScan({ env: notifyEnv, now: Date.now() });
+
+    // Same candles, same detections, nothing new in the database.
+    expect(second.recorded).toBe(0);
+
+    /**
+     * The second run is not silent, and should not be: the trades the first
+     * run opened are resolved by these same candles, and a closure is a new
+     * event worth hearing about. What must NOT appear is a second entry
+     * announcement — that is the re-announcement this design prevents.
+     *
+     * Entry messages carry an 'entry <price>' line; resolutions carry
+     * 'closed at'. Splitting on that is what makes this assertion about
+     * re-announcement rather than about volume.
+     */
+    const entriesAgain = sent.filter((m) => m.includes('entry '));
+    expect(entriesAgain).toEqual([]);
+    expect(sent.every((m) => m.includes('closed at'))).toBe(true);
+  });
+
+  it('runs the scan normally when no notifier is configured', async () => {
+    window = { from: 0, to: 300 };
+    const out = await runScan({ env, now: Date.now() });
+    expect(out.recorded).toBeGreaterThan(2);
+    expect(out.notified).toEqual({ sent: 0, failed: 0 });
+    expect(sent).toEqual([]);
+  });
+
+  it('records the signals even when every notification fails', async () => {
+    // A dead Telegram must cost the scan nothing. The row is the product;
+    // the message is a courtesy.
+    window = { from: 0, to: 300 };
+    const stub = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).startsWith('https://api.telegram.org/')) throw new Error('ENOTFOUND');
+      return stub(url, init);
+    };
+
+    const out = await runScan({
+      env: { ...env, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '42' },
+      now: Date.now(),
+    });
+
+    expect(out.ok).toBe(true);
+    expect(out.errors).toEqual([]);
+    expect(out.recorded).toBeGreaterThan(2);
+    // Not silent about it: a notifier that stopped working is visible in
+    // the run log rather than looking like a market with no setups.
+    expect(out.notified.failed).toBe(out.recorded);
+    expect(out.notified.sent).toBe(0);
+    expect(await recentSignals({ limit: 1000 }, env)).toHaveLength(out.recorded);
   });
 });

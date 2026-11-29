@@ -319,11 +319,18 @@ export const STRATEGIES = ['ichimoku'];
  * overwrite a row whose trade has since been resolved, which an upsert would
  * do the moment a lookback window reached back over a closed trade.
  *
- * Returns the number of rows actually inserted, which is how the scanner
- * knows what was new without asking again.
+ * Returns the IDS actually inserted, not a count, and that distinction is
+ * load-bearing. `returning id` on a DO NOTHING insert reports only the rows
+ * that genuinely went in, so this is the one authoritative answer to "what
+ * is new?" — the detector cannot give it, because it re-derives the same
+ * signals from the same lookback window on every run.
+ *
+ * The notifier is built on exactly this set. Hanging it off the detector
+ * instead would re-announce up to a day of old signals every scan. See
+ * server/notify.mjs.
  */
 export async function recordSignals(rows, env = process.env) {
-  if (rows.length === 0) return 0;
+  if (rows.length === 0) return [];
   const q = sql(env);
 
   // One statement for the whole batch: each neon() call is an HTTPS round
@@ -362,7 +369,7 @@ export async function recordSignals(rows, env = process.env) {
     )
     on conflict (id) do nothing
     returning id`;
-  return inserted.length;
+  return inserted.map((r) => String(r.id));
 }
 
 /**

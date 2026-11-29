@@ -78,6 +78,7 @@ import {
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
 import { closeTrade, finishRun, openTrades, recordSignals, startRun } from './db.mjs';
+import { formatResolution, formatSignal, notify } from './notify.mjs';
 
 /**
  * Bars to fetch per pair.
@@ -435,6 +436,17 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
   let blockedByOpen = 0;
   /** Trades this run closed, so they no longer block anything. */
   const closedThisRun = new Set();
+  /**
+   * Messages to send once the scan is done.
+   *
+   * Collected rather than sent inline, for two reasons. A send inside the
+   * per-pair loop would put a network call for a notification between a
+   * trade being closed and the next pair being fetched, so a slow Telegram
+   * would slow the scan itself. And sending at the end means the ordering
+   * is the order things happened across the whole run, not interleaved with
+   * whatever order the pairs were fetched in.
+   */
+  const announcements = [];
   /** Per-run provider state: see fetchCandles for why Yahoo is parked once. */
   const providerState = { yahooParked: null };
 
@@ -458,9 +470,12 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       // ── resolve what is already running ───────────────────────────────
       for (const trade of openBySymbol.get(symbol) ?? []) {
         const outcome = resolveOpenTrade(trade, candles);
+        // closeTrade returns falsy if the row was already closed, so this
+        // gate is what stops a trade being announced twice.
         if (outcome && (await closeTrade({ id: trade.id, ...outcome }, env))) {
           resolved++;
           closedThisRun.add(trade.id);
+          announcements.push(formatResolution(trade, outcome));
         }
       }
 
@@ -533,8 +548,22 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       }
       if (blocked.length > 0) blockedByOpen += blocked.length;
 
-      const added = await recordSignals(admitted, env);
+      /**
+        * The ids the database actually took — not what the detector found.
+        *
+        * Every run re-detects the whole lookback window, so `admitted` is
+        * full of signals that were already recorded hours ago. Only the
+        * rows that genuinely inserted are new, and only those are announced.
+        */
+      const addedIds = await recordSignals(admitted, env);
+      const added = addedIds.length;
       recorded += added;
+      if (added > 0) {
+        const isNew = new Set(addedIds);
+        for (const row of admitted) {
+          if (isNew.has(row.id)) announcements.push(formatSignal(row));
+        }
+      }
       perPair[symbol] = {
         candles: candles.length,
         considered: rows.length,
@@ -545,6 +574,21 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       errors.push(`${symbol}: ${err?.message || String(err)}`);
     }
   }
+
+  /**
+   * Send, then report how it went.
+   *
+   * Awaited, not fired and forgotten: the instance is frozen the moment the
+   * handler returns, so an un-awaited send on Vercel is simply abandoned.
+   * Each one is bounded by its own timeout and cannot throw, so the worst
+   * case here is a few seconds added to a run that still succeeds.
+   *
+   * The result goes into the run summary because a notifier that quietly
+   * stopped working is the same class of failure as a scanner that quietly
+   * stopped running: invisible, and indistinguishable from a market with no
+   * setups. `notified` appears in the run log and in the scan response.
+   */
+  const notified = await notify(announcements, env);
 
   const summary = {
     ok: errors.length < symbols.length,
@@ -560,6 +604,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     // metered one is visible in the run log rather than only in the bill.
     provider: providerState.yahooParked ? 'twelvedata' : 'yahoo',
     yahooParked: providerState.yahooParked,
+    /** {sent, failed}. Both zero when no notifier is configured. */
+    notified,
     detail: perPair,
   };
   await finishRun(runId, summary, env);

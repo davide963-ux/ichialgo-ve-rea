@@ -1176,6 +1176,72 @@ becomes "which one is delivering, and how often?", and that is not answerable
 without it. It is nullable with no default: a run whose trigger was not
 recorded must not read as a measured one.
 
+### Getting told about it
+
+A signal has a shelf life of about one bar. Once the scanner runs on time the
+remaining gap is delivery: without this, the only way to learn about a trade
+is to have a tab open and happen to look at the header, which for a 30-minute
+system is a coin flip.
+
+Set two variables and the scanner sends a Telegram message:
+
+| Variable | Where it comes from |
+| --- | --- |
+| `TELEGRAM_BOT_TOKEN` | `@BotFather` → `/newbot` |
+| `TELEGRAM_CHAT_ID` | message the bot, then read `result[0].message.chat.id` from `https://api.telegram.org/bot<TOKEN>/getUpdates` |
+
+Both are required; with either missing the notifier is simply off, like the
+database. `server/notify.mjs`.
+
+```
+ detector ──▶ admitted rows ──▶ recordSignals() ──▶ insert … ON CONFLICT
+                                                     DO NOTHING RETURNING id
+                                                              │
+                                              ┌───────────────┴───────────────┐
+                                              │ ids that ACTUALLY inserted    │
+                                              └───────────────┬───────────────┘
+                                                              ▼
+                                                   formatSignal() per id
+                                                              ▼
+                                       announcements ──▶ notify() ──▶ Telegram
+                                                              │
+                                                  {sent, failed} ──▶ run log
+```
+
+**It fires on the insert, not on the detection, and that is the whole
+design.** Every run re-reads the last `SCAN_LOOKBACK_BARS` closed bars — 48
+by default, 24 hours on 30M — and re-detects every signal in that window. A
+notifier hung off the detector would therefore re-announce up to a day of old
+signals on *every single run*. `ON CONFLICT DO NOTHING … RETURNING id`
+returns only rows that genuinely went in, so that set is the one
+authoritative answer to "what is new?", and it is the set that gets
+announced. `scanner.e2e.test.mjs` scans the same window twice against a real
+Postgres and requires the second run to announce no entries.
+
+Closures are announced too, from the `closeTrade` return value, which is
+falsy for a row that was already closed — so a trade cannot be announced
+twice either. Without them the phone fills with entries and no outcomes,
+which is how you lose track of what you are actually in. Every `tp*` reads as
+a win, because a banked target cannot be given back.
+
+Three smaller decisions that are not obvious:
+
+- **The sends are awaited.** "Fire and forget" does not work on Vercel: the
+  instance is frozen the moment the handler returns and an un-awaited promise
+  is abandoned, usually before the connection is even open. Each send is
+  awaited under a 4-second timeout instead, and cannot throw, so a dead
+  Telegram costs the scan a bounded few seconds and nothing else. The e2e
+  suite asserts that a scan whose every notification fails still records
+  every row.
+- **The message is plain text, with no `parse_mode`.** Telegram rejects a
+  whole message whose markup it cannot parse, so a stray underscore in a
+  future field would not garble the message — it would silently fail to
+  deliver it.
+- **`notified: {sent, failed}` goes into the run log.** Swallowing the error
+  is right for the scan and wrong for the operator: a notifier that quietly
+  stopped is the same failure as a scanner that quietly stopped, and the
+  whole point of the heartbeat above is that those must not be invisible.
+
 ### Setting it up
 
 1. **Vercel → Storage → Neon.** The integration is a Marketplace product;
