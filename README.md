@@ -1245,6 +1245,26 @@ Three smaller decisions that are not obvious:
   stopped is the same failure as a scanner that quietly stopped, and the
   whole point of the heartbeat above is that those must not be invisible.
 
+**Checking it without waiting for a signal.** A notifier can otherwise only
+be proven by a trade firing, which happens when the market says so and not
+when you have just finished configuring it — so the answer to "is this
+working?" would arrive as a signal you never heard about. `POST
+/api/scan?test=1` sends one message and reports exactly what Telegram said,
+scanning and writing nothing. It is behind the same authentication as the
+scan. From the Actions tab, run the `scan` workflow with **Send one Telegram
+test message** ticked.
+
+Failures carry Telegram's own description, because the status code alone is
+the least useful part of the answer — `400` covers a wrong chat id, a kicked
+bot and a missing permission, and each has a different fix:
+
+| What comes back | What is wrong |
+| --- | --- |
+| `chat not found` | the chat id; a group id must keep its leading `-` |
+| `Unauthorized` | the bot token |
+| `bot was kicked` / `bot is not a member` | the bot is not in that chat |
+| `not enough rights` | it is a member but cannot post there |
+
 ### Setting it up
 
 1. **Vercel → Storage → Neon.** The integration is a Marketplace product;

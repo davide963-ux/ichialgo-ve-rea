@@ -132,7 +132,7 @@ describe('formatResolution', () => {
 describe('sendTelegram', () => {
   it('posts the message to the bot that the token names', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true });
-    expect(await sendTelegram('hello', CFG, { fetch })).toBe(true);
+    expect(await sendTelegram('hello', CFG, { fetch })).toEqual({ ok: true });
 
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('https://api.telegram.org/botbot-token/sendMessage');
@@ -143,14 +143,35 @@ describe('sendTelegram', () => {
     expect(body.parse_mode).toBeUndefined();
   });
 
-  it('reports a rejection without throwing', async () => {
-    const fetch = vi.fn().mockResolvedValue({ ok: false, status: 400 });
-    await expect(sendTelegram('x', CFG, { fetch })).resolves.toBe(false);
+  it("carries Telegram's own reason out, not just a failure", async () => {
+    // The status alone is the least useful part: 400 covers a wrong chat
+    // id, a kicked bot and a missing permission, and each has a different
+    // fix. The description is what makes a failure actionable.
+    const fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ ok: false, error_code: 400, description: 'Bad Request: chat not found' }),
+    });
+    expect(await sendTelegram('x', CFG, { fetch })).toEqual({
+      ok: false,
+      error: 'HTTP 400: Bad Request: chat not found',
+    });
   });
 
-  it('swallows a network error', async () => {
+  it('still reports a refusal whose body is not JSON', async () => {
+    const fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new Error('not json');
+      },
+    });
+    expect(await sendTelegram('x', CFG, { fetch })).toEqual({ ok: false, error: 'HTTP 502' });
+  });
+
+  it('swallows a network error but names it', async () => {
     const fetch = vi.fn().mockRejectedValue(new Error('ENOTFOUND'));
-    await expect(sendTelegram('x', CFG, { fetch })).resolves.toBe(false);
+    expect(await sendTelegram('x', CFG, { fetch })).toEqual({ ok: false, error: 'ENOTFOUND' });
   });
 
   it('gives up on a hanging request rather than holding the scan open', async () => {
@@ -159,10 +180,14 @@ describe('sendTelegram', () => {
     const fetch = vi.fn(
       (_url, init) =>
         new Promise((_resolve, reject) => {
-          init.signal.addEventListener('abort', () => reject(new Error('aborted')));
+          init.signal.addEventListener('abort', () => {
+            const err = new Error('aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
         }),
     );
-    await expect(sendTelegram('x', CFG, { fetch, timeoutMs: 10 })).resolves.toBe(false);
+    expect(await sendTelegram('x', CFG, { fetch, timeoutMs: 10 })).toEqual({ ok: false, error: 'timed out' });
   });
 });
 
@@ -200,7 +225,12 @@ describe('notify', () => {
       .mockResolvedValueOnce({ ok: true })
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce({ ok: true });
-    expect(await notify(['a', 'b', 'c'], {}, { config: CFG, fetch })).toEqual({ enabled: true, sent: 2, failed: 1 });
+    expect(await notify(['a', 'b', 'c'], {}, { config: CFG, fetch })).toEqual({
+      enabled: true,
+      sent: 2,
+      failed: 1,
+      errors: ['boom'],
+    });
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
@@ -208,6 +238,18 @@ describe('notify', () => {
     const fetch = vi.fn(() => {
       throw new Error('synchronous explosion');
     });
-    await expect(notify(['a'], {}, { config: CFG, fetch })).resolves.toEqual({ enabled: true, sent: 0, failed: 1 });
+    await expect(notify(['a'], {}, { config: CFG, fetch })).resolves.toEqual({
+      enabled: true,
+      sent: 0,
+      failed: 1,
+      errors: ['synchronous explosion'],
+    });
+  });
+
+  it('reports each distinct reason once, capped', async () => {
+    // Seven pairs all failing for the same reason is one fact, not seven.
+    const fetch = vi.fn().mockRejectedValue(new Error('same reason'));
+    const out = await notify(['a', 'b', 'c', 'd'], {}, { config: CFG, fetch });
+    expect(out).toEqual({ enabled: true, sent: 0, failed: 4, errors: ['same reason'] });
   });
 });

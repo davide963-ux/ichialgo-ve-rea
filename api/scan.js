@@ -15,6 +15,10 @@
  * nothing imports this file, so nothing can test it. Vercel treats api/*.js
  * as route entry points only.
  *
+ * ?test=1 sends one Telegram message and reports what came back, without
+ * scanning or writing anything. See the handler for why that is worth a
+ * route of its own.
+ *
  * A STATIC file, not a [...path] folder: this route has no path segment after
  * the prefix, and a catch-all requires at least one — the mistake that made
  * /api/yahoo-chart 404 in production once.
@@ -22,6 +26,7 @@
 import { isConfigured } from '../server/db.mjs';
 import { runScan } from '../server/scanner.mjs';
 import { authoriseScan } from '../server/scanAuth.mjs';
+import { notify, notifyConfig } from '../server/notify.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -48,6 +53,44 @@ export default async function handler(req, res) {
         'Not authorised. Call this from the repository\'s own GitHub Actions workflow, ' +
         'or send a bearer token matching SCANNER_TOKEN.',
     });
+  }
+
+  /**
+   * ?test=1 — send one message and report exactly what Telegram said.
+   *
+   * WHY THIS EXISTS
+   * ───────────────
+   * A notifier can only be proven by a signal firing, and signals fire when
+   * the market says so, not when you want to check your configuration. That
+   * makes "is it actually working?" unanswerable at the moment you most
+   * want to know — straight after setting it up — and the answer arrives
+   * instead as a trade you never heard about.
+   *
+   * It runs BEFORE the database check, because a notifier can be wrong
+   * while the database is fine, and deliberately does not scan: this
+   * answers one question and writes nothing.
+   *
+   * It is behind the same authentication as the scan itself, so it cannot
+   * be used by anyone else to make the bot post.
+   */
+  if (new URL(req.url, 'http://localhost').searchParams.get('test')) {
+    const cfg = notifyConfig(process.env);
+    if (!cfg.enabled) {
+      return send(res, 200, {
+        ok: false,
+        test: true,
+        enabled: false,
+        errorMessage: 'TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are not both set on this deployment.',
+      });
+    }
+    const result = await notify(
+      [`ichialgo test — the notifier is wired up and talking to this chat.`],
+      process.env,
+    );
+    // The chat id is echoed because getting it wrong is the single most
+    // likely cause of a silent notifier, and it is not a secret to whoever
+    // already holds the scan token.
+    return send(res, result.sent > 0 ? 200 : 502, { ...result, test: true, chatId: cfg.chatId });
   }
 
   if (!isConfigured()) {

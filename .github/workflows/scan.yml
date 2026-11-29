@@ -61,6 +61,11 @@ on:
   # So it can be run by hand from the Actions tab — the quickest way to check
   # the deployment and the database after changing either.
   workflow_dispatch:
+    inputs:
+      test_notifier:
+        description: 'Send one Telegram test message instead of scanning'
+        type: boolean
+        default: false
 
 # A run takes seconds; two overlapping ones would only duplicate work that the
 # database would then reject. Let the in-flight one finish.
@@ -94,6 +99,9 @@ jobs:
           # other side so a token minted for some other service that also
           # trusts this repository cannot be replayed here.
           SCAN_AUDIENCE: ichialgo-scan
+          # Empty for a normal run; '?test=1' turns this into a notifier
+          # check that sends one message and writes nothing.
+          TEST_QUERY: ${{ inputs.test_notifier && '?test=1' || '' }}
         run: |
           set -euo pipefail
 
@@ -115,7 +123,7 @@ jobs:
           http=$(curl --silent --show-error \
                       --max-time 120 --retry 2 --retry-delay 10 --retry-connrefused \
                       --output body.json --write-out '%{http_code}' \
-                      -X POST "${SCAN_URL}" \
+                      -X POST "${SCAN_URL}${TEST_QUERY}" \
                       -H "Authorization: Bearer ${id_token}" \
                       -H 'Content-Length: 0' ) || true
 

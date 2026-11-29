@@ -143,12 +143,21 @@ export function formatResolution(trade, outcome) {
 }
 
 /**
- * Send one message. Resolves to true on success, false on any failure.
+ * Send one message. Resolves to `{ ok }`, or `{ ok: false, error }`.
  *
  * Never throws, never retries. A retry here would double the time the scan
  * is held open for a service that is already not answering, and the next
  * scan is minutes away — the right place to notice a dead notifier is the
  * run log, not a retry loop inside one run.
+ *
+ * WHY THE REASON IS CARRIED OUT AND NOT JUST SWALLOWED
+ * ───────────────────────────────────────────────────
+ * This used to return a bare false, which made every failure look the same
+ * and left nothing to act on. Telegram's refusals are specific and each one
+ * has a different fix — "chat not found" is the wrong id, "bot was kicked"
+ * is membership, "not enough rights" is permissions, "Unauthorized" is the
+ * token — so the description comes back with the failure. Swallowing the
+ * error protects the SCAN; throwing away its reason only protects nobody.
  */
 export async function sendTelegram(text, cfg, deps = {}) {
   const doFetch = deps.fetch ?? globalThis.fetch;
@@ -167,9 +176,24 @@ export async function sendTelegram(text, cfg, deps = {}) {
       }),
       signal: controller.signal,
     });
-    return res.ok;
-  } catch {
-    return false;
+    if (res.ok) return { ok: true };
+    /**
+     * Telegram puts the real reason in a JSON body even on a 4xx, so the
+     * status alone ("400") is the least useful part of the answer. Reading
+     * it is itself wrapped: a refusal that is not JSON must not turn a
+     * failed notification into a thrown exception.
+     */
+    let description = '';
+    try {
+      const body = await res.json();
+      description = body?.description ? `: ${body.description}` : '';
+    } catch {
+      /* not JSON — the status will have to do */
+    }
+    return { ok: false, error: `HTTP ${res.status}${description}` };
+  } catch (err) {
+    // An abort reads as "This operation was aborted"; name it properly.
+    return { ok: false, error: err?.name === 'AbortError' ? 'timed out' : `${err?.message || err}` };
   } finally {
     clearTimeout(timer);
   }
@@ -184,8 +208,10 @@ export async function sendTelegram(text, cfg, deps = {}) {
  * they arrive in the order they happened rather than in whatever order the
  * network settles.
  *
- * Returns `{ enabled, sent, failed }`, never throws, and does nothing at all
- * when the notifier is not configured.
+ * Returns `{ enabled, sent, failed }`, plus `errors` when anything failed:
+ * the distinct reasons, capped at three, so a run log says WHY rather than
+ * only how many. Never throws, and does nothing at all when the notifier is
+ * not configured.
  *
  * `enabled` is in there because without it the report is ambiguous in
  * exactly the way this whole area of the code exists to prevent: {sent: 0,
@@ -201,10 +227,17 @@ export async function notify(messages, env = process.env, deps = {}) {
 
   let sent = 0;
   let failed = 0;
+  /** Distinct reasons, capped: a run log entry, not a stack of duplicates. */
+  const errors = [];
   for (const text of messages) {
     // eslint-disable-next-line no-await-in-loop -- ordered delivery, see above
-    if (await sendTelegram(text, cfg, deps)) sent++;
-    else failed++;
+    const res = await sendTelegram(text, cfg, deps);
+    if (res.ok) {
+      sent++;
+    } else {
+      failed++;
+      if (res.error && !errors.includes(res.error) && errors.length < 3) errors.push(res.error);
+    }
   }
-  return { enabled: true, sent, failed };
+  return { enabled: true, sent, failed, ...(errors.length > 0 ? { errors } : {}) };
 }
