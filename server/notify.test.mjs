@@ -169,13 +169,16 @@ describe('sendTelegram', () => {
 describe('notify', () => {
   it('does nothing at all when unconfigured', async () => {
     const fetch = vi.fn();
-    expect(await notify(['a'], {}, { fetch })).toEqual({ sent: 0, failed: 0 });
+    // enabled:false, so a run log can tell "switched off" from "nothing
+    // to say" — the two states that are otherwise both {sent:0,failed:0}.
+    expect(await notify(['a'], {}, { fetch })).toEqual({ enabled: false, sent: 0, failed: 0 });
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('sends nothing for an empty batch', async () => {
     const fetch = vi.fn();
-    expect(await notify([], {}, { config: CFG, fetch })).toEqual({ sent: 0, failed: 0 });
+    // Same zeros, different meaning: configured, with nothing to announce.
+    expect(await notify([], {}, { config: CFG, fetch })).toEqual({ enabled: true, sent: 0, failed: 0 });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -197,7 +200,7 @@ describe('notify', () => {
       .mockResolvedValueOnce({ ok: true })
       .mockRejectedValueOnce(new Error('boom'))
       .mockResolvedValueOnce({ ok: true });
-    expect(await notify(['a', 'b', 'c'], {}, { config: CFG, fetch })).toEqual({ sent: 2, failed: 1 });
+    expect(await notify(['a', 'b', 'c'], {}, { config: CFG, fetch })).toEqual({ enabled: true, sent: 2, failed: 1 });
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
@@ -205,6 +208,6 @@ describe('notify', () => {
     const fetch = vi.fn(() => {
       throw new Error('synchronous explosion');
     });
-    await expect(notify(['a'], {}, { config: CFG, fetch })).resolves.toEqual({ sent: 0, failed: 1 });
+    await expect(notify(['a'], {}, { config: CFG, fetch })).resolves.toEqual({ enabled: true, sent: 0, failed: 1 });
   });
 });

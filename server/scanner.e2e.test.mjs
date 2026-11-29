@@ -419,7 +419,7 @@ run('runScan end to end', () => {
     const first = await runScan({ env: notifyEnv, now: Date.now() });
     expect(first.recorded).toBeGreaterThan(2);
     // One message per row that genuinely went in.
-    expect(first.notified).toEqual({ sent: first.recorded, failed: 0 });
+    expect(first.notified).toEqual({ enabled: true, sent: first.recorded, failed: 0 });
     expect(sent).toHaveLength(first.recorded);
     expect(sent[0]).toContain('EUR/USD');
 
@@ -448,7 +448,7 @@ run('runScan end to end', () => {
     window = { from: 0, to: 300 };
     const out = await runScan({ env, now: Date.now() });
     expect(out.recorded).toBeGreaterThan(2);
-    expect(out.notified).toEqual({ sent: 0, failed: 0 });
+    expect(out.notified).toEqual({ enabled: false, sent: 0, failed: 0 });
     expect(sent).toEqual([]);
   });
 

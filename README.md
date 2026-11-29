@@ -1237,7 +1237,10 @@ Three smaller decisions that are not obvious:
   whole message whose markup it cannot parse, so a stray underscore in a
   future field would not garble the message — it would silently fail to
   deliver it.
-- **`notified: {sent, failed}` goes into the run log.** Swallowing the error
+- **`notified: {enabled, sent, failed}` goes into the run log.** `enabled`
+  is there because without it `{sent: 0, failed: 0}` would mean both
+  "switched off" and "switched on, nothing to say" — a configuration problem
+  and a quiet market, indistinguishable. Swallowing the error
   is right for the scan and wrong for the operator: a notifier that quietly
   stopped is the same failure as a scanner that quietly stopped, and the
   whole point of the heartbeat above is that those must not be invisible.

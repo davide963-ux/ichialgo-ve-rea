@@ -184,12 +184,20 @@ export async function sendTelegram(text, cfg, deps = {}) {
  * they arrive in the order they happened rather than in whatever order the
  * network settles.
  *
- * Returns `{ sent, failed }`, never throws, and does nothing at all when the
- * notifier is not configured.
+ * Returns `{ enabled, sent, failed }`, never throws, and does nothing at all
+ * when the notifier is not configured.
+ *
+ * `enabled` is in there because without it the report is ambiguous in
+ * exactly the way this whole area of the code exists to prevent: {sent: 0,
+ * failed: 0} would mean BOTH "switched off" and "switched on, nothing to
+ * say", and those are a configuration problem and a quiet market
+ * respectively. A run log that cannot tell them apart is the silent-failure
+ * trap again, one level down.
  */
 export async function notify(messages, env = process.env, deps = {}) {
   const cfg = deps.config ?? notifyConfig(env);
-  if (!cfg.enabled || messages.length === 0) return { sent: 0, failed: 0 };
+  if (!cfg.enabled) return { enabled: false, sent: 0, failed: 0 };
+  if (messages.length === 0) return { enabled: true, sent: 0, failed: 0 };
 
   let sent = 0;
   let failed = 0;
@@ -198,5 +206,5 @@ export async function notify(messages, env = process.env, deps = {}) {
     if (await sendTelegram(text, cfg, deps)) sent++;
     else failed++;
   }
-  return { sent, failed };
+  return { enabled: true, sent, failed };
 }
