@@ -76,6 +76,39 @@ export interface IchimokuConfig {
    */
   chikouFiltersPullback: boolean;
 
+  // ── rule-fidelity switches (see README "Audit against the sources") ────
+  /**
+   * Pullback requires the cloud IN EFFECT to be the trade's colour.
+   *
+   * OANDA: "Price above the Cloud (GREEN COLOURED)" / "Price below the Cloud
+   * (RED COLOURED)". HowToTrade: "a bullish trend is typically indicated when
+   * the price is above a green cloud". Without it a long can be taken above
+   * a red cloud — the trend has not yet confirmed.
+   */
+  pullbackNeedsCloudColour: boolean;
+  /**
+   * How far past Tenkan/Kijun the pullback may reach and still count, as a
+   * fraction of the 26-bar range. Null = unlimited (the old behaviour).
+   *
+   * OANDA: "touches or dips SLIGHTLY below". A bar that plunges far through
+   * the base line is a failed line, not a touch.
+   */
+  maxDipBeyondLine: number | null;
+  /**
+   * Breakout requires the leading cloud to actually CROSS to the trade's
+   * colour after the break, rather than already being that colour.
+   *
+   * OANDA: "Cloud is TURNING bullish (Span A CROSSING above span B)".
+   * HowToTrade: "the cloud turns from red to green".
+   */
+  twistMustCross: boolean;
+  /**
+   * Let one bar be both the touch and the confirming close (a candle that
+   * dips to Kijun and closes back above it, bullish). The article's rules
+   * allow it; the two-bar state machine did not.
+   */
+  pullbackSameBar: boolean;
+
   // ── the exit ───────────────────────────────────────────────────────────
   /**
    * How far beyond the structure the stop sits, as a fraction of the 26-bar
@@ -169,6 +202,10 @@ export const ICHIMOKU: IchimokuConfig = {
   twistWithinBars: 52,
   confirmWithinBars: 26,
   chikouFiltersPullback: true,
+  pullbackNeedsCloudColour: false,
+  maxDipBeyondLine: null,
+  twistMustCross: false,
+  pullbackSameBar: false,
   stopBuffer: 0.1,
   rewardMultiple: 3,
   targetMultiples: [1, 2, 3],

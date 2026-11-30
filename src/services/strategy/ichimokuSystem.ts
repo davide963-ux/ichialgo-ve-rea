@@ -111,7 +111,16 @@ function twisted(f: BarFacts, long: boolean): boolean | null {
  * Which line it actually reached is reported, because a dip to Kijun is a
  * deeper pullback than a dip to Tenkan and a reader should see which.
  */
-function pullbackLine(bar: Candle, tenkan: number | null, kijun: number, long: boolean): 'tenkan' | 'kijun' | null {
+function pullbackLine(
+  bar: Candle,
+  tenkan: number | null,
+  kijun: number,
+  long: boolean,
+  maxDip: number | null = null,
+): 'tenkan' | 'kijun' | null {
+  // "Slightly" below: a bar that reached past Kijun by more than `maxDip`
+  // broke the line rather than touched it, so it does not count at all.
+  if (maxDip !== null && (long ? bar.low < kijun - maxDip : bar.high > kijun + maxDip)) return null;
   if (long) {
     if (bar.low <= kijun) return 'kijun';
     if (tenkan !== null && bar.low <= tenkan) return 'tenkan';
@@ -122,9 +131,14 @@ function pullbackLine(bar: Candle, tenkan: number | null, kijun: number, long: b
   return null;
 }
 
-/** The pullback's two standing conditions: clear of the cloud, Tenkan agreeing. */
-function pullbackSetupHolds(f: BarFacts, long: boolean): boolean {
+/**
+ * The pullback's standing conditions: clear of the cloud, Tenkan agreeing,
+ * and — when `pullbackNeedsCloudColour` is on — the cloud green for a long
+ * and red for a short, as OANDA's rule states.
+ */
+function pullbackSetupHolds(f: BarFacts, long: boolean, config: IchimokuConfig = ICHIMOKU): boolean {
   if (long ? f.side !== 'above' : f.side !== 'below') return false;
+  if (config.pullbackNeedsCloudColour && (long ? !(f.senkouA > f.senkouB) : !(f.senkouA < f.senkouB))) return false;
   if (f.tenkan === null) return false;
   return long ? f.tenkan > f.kijun : f.tenkan < f.kijun;
 }
@@ -193,6 +207,14 @@ interface Pending {
   price: number;
   line?: 'tenkan' | 'kijun';
   cloudPips?: number;
+  /**
+   * Breakout only: has the leading cloud been AGAINST the trade at or after
+   * the break? `twistMustCross` needs this to tell a real red→green turn
+   * from a cloud that was already green.
+   */
+  sawAgainst?: boolean;
+  /** Pullback only: armed by the bar now being judged, so it may confirm itself. */
+  sameBar?: boolean;
 }
 
 /**
@@ -425,6 +447,7 @@ export function analyseIchimoku(
         at: i,
         price: f.bar.close,
         cloudPips: f.cloudPips,
+        sawAgainst: false,
       };
     }
     prevSide = f.side;
@@ -435,7 +458,8 @@ export function analyseIchimoku(
       const stillClear = wantLong ? long : short;
       const limit = pending.kind === 'breakout' ? config.twistWithinBars : config.confirmWithinBars;
       if (!stillClear || i - pending.at > limit) pending = null;
-      else if (pending.kind === 'pullback' && !pullbackSetupHolds(f, wantLong)) pending = null;
+      else if (pending.kind === 'pullback' && !pullbackSetupHolds(f, wantLong, config)) pending = null;
+      else if (pending.kind === 'breakout' && twisted(f, wantLong) === false) pending.sawAgainst = true;
     }
 
     if (last) level = levelAt(f, symbol, timeframe, detectedAt, clear, long, pending, position);
@@ -450,7 +474,8 @@ export function analyseIchimoku(
     // the start of a trend rather than the resumption of one.
     if (pending?.kind === 'breakout' && pending.direction === direction) {
       const twist = twisted(f, long);
-      if (twist === true && (chikou === true)) {
+      const crossed = !config.twistMustCross || pending.sawAgainst === true;
+      if (twist === true && chikou === true && crossed) {
         const bars = i - pending.at;
         const opened = emit(f, 'breakout', direction, [
           {
@@ -493,8 +518,16 @@ export function analyseIchimoku(
     }
 
     // ── entry B: the pullback completes on its confirming close ──────────
-    if (pullbackSetupHolds(f, long)) {
-      if (pending?.kind === 'pullback' && pending.direction === direction && i > pending.at) {
+    if (pullbackSetupHolds(f, long, config)) {
+      const maxDip = config.maxDipBeyondLine === null ? null : config.maxDipBeyondLine * f.range;
+      // A bar that touches the line AND closes back through Kijun on the
+      // trade's candle is a complete setup on its own when pullbackSameBar
+      // is on. It never overrides a breakout still waiting for its twist.
+      const touchNow = pullbackLine(f.bar, f.tenkan, f.kijun, long, maxDip);
+      if (config.pullbackSameBar && touchNow && pending?.kind !== 'breakout' && !(pending?.kind === 'pullback' && pending.direction === direction)) {
+        pending = { kind: 'pullback', direction, at: i, price: long ? f.bar.low : f.bar.high, line: touchNow, sameBar: true };
+      }
+      if (pending?.kind === 'pullback' && pending.direction === direction && (i > pending.at || pending.sameBar === true)) {
         const closedThrough = long ? f.bar.close > f.kijun : f.bar.close < f.kijun;
         const candleAgrees = long ? bullishCandle(f.bar) : bearishCandle(f.bar);
         const chikouOk = !config.chikouFiltersPullback || chikou === true;
@@ -517,7 +550,10 @@ export function analyseIchimoku(
             {
               label: `Pullback reached ${pending.line === 'kijun' ? 'Kijun-sen' : 'Tenkan-sen'}`,
               pass: true,
-              detail: `${bars} bar${bars === 1 ? '' : 's'} ago, ${long ? 'low' : 'high'} ${px(pending.price)}`,
+              detail:
+                bars === 0
+                  ? `on this bar, ${long ? 'low' : 'high'} ${px(pending.price)}`
+                  : `${bars} bar${bars === 1 ? '' : 's'} ago, ${long ? 'low' : 'high'} ${px(pending.price)}`,
               required: true,
             },
             {
@@ -546,7 +582,7 @@ export function analyseIchimoku(
 
       // A touch arms (or re-arms) the pullback — but never over a breakout
       // that is still waiting for its twist, which is the bigger event.
-      const line = pullbackLine(f.bar, f.tenkan, f.kijun, long);
+      const line = touchNow;
       if (line && pending?.kind !== 'breakout') {
         pending = { kind: 'pullback', direction, at: i, price: long ? f.bar.low : f.bar.high, line };
       }

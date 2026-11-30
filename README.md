@@ -640,6 +640,46 @@ strategy — so it is a config flag, `chikouFiltersPullback`, measured both ways
 through the same harness. Turning it off admits ~8 more trades and moves the
 average by 0.2 pips: it decides very little, which is itself worth knowing.
 
+### Audit against the sources: four sentences the default does not enforce
+
+Re-read against both sources — OANDA's guide and HowToTrade's *Ichimoku Cloud
+Trading Strategy* PDF — the detector follows the rules closely, with four
+gaps. Each is now a config switch, **off by default, so live signals are
+unchanged**. Tests in `ichimokuSystem.test.ts` prove on real bars both that the
+default breaks the sentence and that the switch stops it.
+
+| Switch | Sentence it enforces | What the default does instead |
+|---|---|---|
+| `pullbackNeedsCloudColour` | OANDA: *"Price above the Cloud (**green coloured**)"*; HowToTrade: *"price is above a green cloud"* | takes a long above a **red** cloud |
+| `maxDipBeyondLine` (e.g. `0.15` × 26-bar range) | *"touches or dips **slightly** below"* | counts any plunge through Kijun as a touch |
+| `twistMustCross` | *"Cloud is **turning** bullish (Span A **crossing** above span B)"*; HowToTrade: *"turns from red to green"* | fires if the leading cloud was **already** green |
+| `pullbackSameBar` | the four pullback conditions, read on one candle | needs the confirming close on a **later** bar than the touch |
+
+Measured on the five 1H fixtures at 1 pip of cost:
+
+| Variant | Trades | Avg pips | 95% interval | Pullback | Breakout | Split, 1st / 2nd half |
+|---|---|---|---|---|---|---|
+| Default (today) | 1194 | +0.13 | −1.33 … +1.59 | +0.26 | −0.03 | pull +1.43 / −0.94 · brk −0.49 / +0.42 |
+| cloud colour | 1049 | −0.12 | −1.65 … +1.40 | −0.11 | −0.13 | pull +1.71 / −2.03 |
+| dip ≤ 0.15 × range | 1159 | +0.05 | −1.46 … +1.55 | +0.11 | −0.03 | pull +1.63 / −1.44 |
+| twist must cross | 680 | −0.08 | −2.12 … +1.96 | −0.51 | **+0.87** | brk −0.37 / +2.10 |
+| same-bar pullback | 1204 | **+0.58** | −0.89 … +2.06 | **+0.99** | −0.02 | pull +2.11 / −0.15 |
+| strict OANDA (colour + dip + cross) | 561 | +0.15 | −2.12 … +2.42 | −0.28 | +0.87 | — |
+
+**Following the rules more literally does not create an edge.** Every interval
+spans zero. Two results are worth watching: `pullbackSameBar` improves the
+pullback in **both** halves of the data, and `twistMustCross` improves the
+breakout in both halves but costs the pullback, because a breakout that waits
+longer for a real cross blocks pullbacks while it waits.
+
+Not done, and noted: HowToTrade's **Kumo retest** entry (break, pull back
+*to the cloud*, hold, enter) has no equivalent here: a dip into the cloud
+expires the pullback instead. Separately, TradingView's built-in Ichimoku is
+understood to plot the Senkou spans and Chikou at an offset of
+`displacement − 1` (25 bars), while this code shifts by 26. If so, the cloud
+here sits one bar off the charts in OANDA's examples. That is unverified, so
+check it against a live chart before changing anything.
+
 ### The stops are structural, and the article does point at them
 
 An earlier draft of this README said the article gives nothing about stops.

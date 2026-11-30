@@ -655,3 +655,81 @@ describe('the trade-from cutoff', () => {
     expect(future.level!.openTrade).toBeNull();
   });
 });
+
+/**
+ * The rule-fidelity switches. Each one is a sentence in the sources that the
+ * default detector does not enforce; every test proves two things on real
+ * bars — the default really does break the sentence (otherwise the switch is
+ * decoration), and the switch really does stop it.
+ */
+describe('rule-fidelity switches', () => {
+  const candles = parseCsv(eurusd);
+  const SYMBOL = 'EUR/USD';
+  const run = (over: Partial<typeof ICHIMOKU>) => analyseIchimoku(candles, SYMBOL, '1H', { ...ICHIMOKU, ...over }, 0);
+  const ctx = ichimokuContext(candles, SYMBOL, ICHIMOKU.rangePeriod);
+  const indexOf = new Map(candles.map((c, i) => [c.time, i]));
+  const touchCheck = (s: { checks: { label: string; detail: string }[] }) => s.checks.find((c) => c.label.startsWith('Pullback reached'))!;
+  const barsAgo = (detail: string) => (detail.startsWith('on this bar') ? 0 : Number(/^(\d+) bar/.exec(detail)![1]));
+
+  it('pullbackNeedsCloudColour: "Price above the Cloud (green coloured)"', () => {
+    const wrongColour = (s: { direction: string; senkouA: number; senkouB: number }) =>
+      s.direction === 'LONG' ? !(s.senkouA > s.senkouB) : !(s.senkouA < s.senkouB);
+    const pulls = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'pullback');
+    expect(pulls({}).some(wrongColour), 'default takes pullbacks over the wrong-coloured cloud').toBe(true);
+    const strict = pulls({ pullbackNeedsCloudColour: true });
+    expect(strict.length).toBeGreaterThan(0);
+    expect(strict.filter(wrongColour)).toEqual([]);
+  });
+
+  it('twistMustCross: "Cloud is turning bullish (Span A crossing above span B)"', () => {
+    // Since the break, was the leading cloud ever against the trade?
+    const crossedSinceBreak = (i: number, long: boolean) => {
+      const side = long ? 'above' : 'below';
+      for (let j = i; j >= 0; j--) {
+        const f = ctx.at(j);
+        if (!f || f.side !== side) return false;
+        if (f.aheadA !== null && f.aheadB !== null && (long ? !(f.aheadA > f.aheadB) : !(f.aheadA < f.aheadB))) return true;
+      }
+      return false;
+    };
+    const ok = (s: { barTime: number; direction: string }) => crossedSinceBreak(indexOf.get(s.barTime)!, s.direction === 'LONG');
+    const brk = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'breakout');
+    expect(brk({}).some((s) => !ok(s)), 'default fires on a cloud that was already the trade colour').toBe(true);
+    const strict = brk({ twistMustCross: true });
+    expect(strict.length).toBeGreaterThan(0);
+    expect(strict.filter((s) => !ok(s))).toEqual([]);
+  });
+
+  it('maxDipBeyondLine: "touches or dips SLIGHTLY below"', () => {
+    const LIMIT = 0.15;
+    const tooDeep = (s: Parameters<typeof touchCheck>[0] & { barTime: number; direction: string }) => {
+      const t = indexOf.get(s.barTime)! - barsAgo(touchCheck(s).detail);
+      const f = ctx.at(t)!;
+      return s.direction === 'LONG' ? f.bar.low < f.kijun - LIMIT * f.range : f.bar.high > f.kijun + LIMIT * f.range;
+    };
+    const pulls = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'pullback');
+    expect(pulls({}).some(tooDeep), 'default accepts a plunge through Kijun as a touch').toBe(true);
+    const strict = pulls({ maxDipBeyondLine: LIMIT });
+    expect(strict.length).toBeGreaterThan(0);
+    expect(strict.filter(tooDeep)).toEqual([]);
+  });
+
+  it('pullbackSameBar: one candle can be both the touch and the confirming close', () => {
+    const sameBar = (over: Partial<typeof ICHIMOKU>) =>
+      run(over).signals.filter((s) => s.entryType === 'pullback' && barsAgo(touchCheck(s).detail) === 0);
+    expect(sameBar({}), 'default never confirms on the touch bar').toEqual([]);
+    const strict = sameBar({ pullbackSameBar: true });
+    expect(strict.length).toBeGreaterThan(0);
+    for (const s of strict) {
+      const f = ctx.at(indexOf.get(s.barTime)!)!;
+      const long = s.direction === 'LONG';
+      expect(long ? f.bar.low <= (f.tenkan ?? -Infinity) : f.bar.high >= (f.tenkan ?? Infinity)).toBe(true);
+      expect(long ? f.bar.close > f.kijun && f.bar.close > f.bar.open : f.bar.close < f.kijun && f.bar.close < f.bar.open).toBe(true);
+    }
+  });
+
+  it('all switches off is exactly today', () => {
+    const off = run({ pullbackNeedsCloudColour: false, maxDipBeyondLine: null, twistMustCross: false, pullbackSameBar: false });
+    expect(off.signals.map((s) => s.id)).toEqual(run({}).signals.map((s) => s.id));
+  });
+});
