@@ -1,21 +1,39 @@
 /**
- * Which trades belong to a period, and what the curve through them is.
+ * Which trades a results image covers, and the totals through them.
  *
  * Pure and separate from the drawing so it can be tested without a canvas —
- * the arithmetic is the part a reader will act on, and "it looked right" is
- * not a check.
+ * the arithmetic is what a reader will act on, and "it looked right" is not
+ * a check.
  */
 import type { StoredSignal } from '../hooks/useSignalHistory';
-import type { CurvePoint } from './resultsImage';
 
 export type Period = 'day' | 'week';
 
-/** Local midnight today, and local midnight seven days ago, in seconds. */
-export function periodStart(period: Period, now = Date.now()): number {
-  const d = new Date(now);
+/** Local midnight on the day `atMs` falls in, in epoch seconds. */
+export function localMidnight(atMs: number): number {
+  const d = new Date(atMs);
   d.setHours(0, 0, 0, 0);
-  if (period === 'week') d.setDate(d.getDate() - 6); // today plus the six before it
   return Math.floor(d.getTime() / 1000);
+}
+
+/**
+ * The half-open window `[from, to)` a period covers, in epoch seconds.
+ *
+ * `anchor` is the day being reported on — today by default, but the admin
+ * can pick any past day, which is the point: a result image is usually made
+ * the morning after, and a window that always ended "now" could not express
+ * yesterday.
+ *
+ * A week is the anchor day plus the six before it, so "week ending Sunday"
+ * is Monday-to-Sunday rather than an arbitrary seven days back from a clock.
+ */
+export function periodRange(period: Period, anchorMs: number): { from: number; to: number } {
+  const to = localMidnight(anchorMs) + 86_400;
+  if (period === 'day') return { from: to - 86_400, to };
+  const start = new Date(anchorMs);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - 6);
+  return { from: Math.floor(start.getTime() / 1000), to };
 }
 
 /**
@@ -28,72 +46,98 @@ export function periodStart(period: Period, now = Date.now()): number {
 const closedAt = (s: StoredSignal): number | null =>
   s.exit_at !== null && Number.isFinite(s.exit_at) ? s.exit_at : null;
 
+export interface CurvePoint {
+  /** Cumulative pips after this trade. */
+  cum: number;
+  /** This trade's own pips. */
+  value: number;
+  won: boolean;
+  label: string;
+}
+
+export interface PairTotal {
+  symbol: string;
+  trades: number;
+  wins: number;
+  pips: number;
+}
+
 export interface PeriodResult {
   points: CurvePoint[];
   trades: number;
   wins: number;
-  unit: 'R' | 'pips';
+  /** Net pips across everything in the window. */
+  totalPips: number;
+  /** The same, split by pair — where unlike units are at least visible. */
+  byPair: PairTotal[];
 }
 
 /**
- * Build the curve.
+ * Build the totals and the curve for a period.
  *
- * `symbol` null means every pair, which is drawn in R: this project does not
- * add a USD/JPY pip to a EUR/USD pip anywhere else and must not start here.
- * One pair is drawn in pips, which within that pair are comparable and are
- * what a reader actually wants to see.
- *
- * A trade with no stop distance cannot be expressed in R, so it is left out
- * of the combined curve rather than counted as zero — and its absence is
- * visible in `trades`, which counts what the curve actually plots.
+ * Everything is in PIPS, including the all-pairs view. That is a reporting
+ * decision rather than an arithmetic one: a USD/JPY pip and a EUR/USD pip
+ * are not the same amount of money, so a combined total adds unlike things.
+ * It is what a signal channel quotes, it is what was asked for, and the
+ * per-pair split is carried alongside so the parts are always available.
  */
 export function buildPeriod(
   signals: readonly StoredSignal[],
-  { period, symbol = null, now = Date.now() }: { period: Period; symbol?: string | null; now?: number },
+  { period, symbol = null, anchor = Date.now() }: { period: Period; symbol?: string | null; anchor?: number },
 ): PeriodResult {
-  const from = periodStart(period, now);
-  const unit: 'R' | 'pips' = symbol === null ? 'R' : 'pips';
+  const { from, to } = periodRange(period, anchor);
 
   const rows = signals
     .filter((s) => (symbol === null ? true : s.symbol === symbol))
     .filter((s) => {
       const at = closedAt(s);
-      return at !== null && at >= from;
+      return at !== null && at >= from && at < to;
     })
     // Oldest first: a curve is a story told forwards.
     .sort((a, b) => (closedAt(a) ?? 0) - (closedAt(b) ?? 0));
 
   const points: CurvePoint[] = [];
+  const byPair = new Map<string, PairTotal>();
   let cum = 0;
   let wins = 0;
 
   for (const s of rows) {
     const pips = s.result_pips;
-    if (pips === null || !Number.isFinite(pips)) continue; // 'expired': never observed
-    let value: number;
-    if (unit === 'R') {
-      const risk = s.stop_pips;
-      if (risk === null || !Number.isFinite(risk) || risk === 0) continue;
-      value = pips / risk;
-    } else {
-      value = pips;
-    }
-    cum += value;
+    // 'expired' carries no pips: this system never saw how it ended, and
+    // counting it as zero would put a number on an unobserved outcome.
+    if (pips === null || !Number.isFinite(pips)) continue;
+
+    cum += pips;
     const won = s.result.startsWith('tp');
     if (won) wins++;
-    points.push({ cum, value, won, label: `${s.symbol} ${s.result.toUpperCase()}` });
+    points.push({ cum, value: pips, won, label: `${s.symbol} ${s.result.toUpperCase()}` });
+
+    const t = byPair.get(s.symbol) ?? { symbol: s.symbol, trades: 0, wins: 0, pips: 0 };
+    t.trades++;
+    if (won) t.wins++;
+    t.pips += pips;
+    byPair.set(s.symbol, t);
   }
 
-  return { points, trades: points.length, wins, unit };
+  return {
+    points,
+    trades: points.length,
+    wins,
+    totalPips: cum,
+    // Best pair first: the image has room for a few, and the reader wants
+    // the ones that carried the period.
+    byPair: [...byPair.values()].sort((a, b) => b.pips - a.pips),
+  };
 }
 
-/** "Mon 30 Nov 2026" or "24 – 30 Nov 2026". */
-export function periodLabel(period: Period, now = Date.now()): string {
-  const end = new Date(now);
+/** "Mon 30 Nov 2026" for a day, "24 – 30 Nov 2026" for a week. */
+export function periodLabel(period: Period, anchorMs: number): string {
+  const end = new Date(localMidnight(anchorMs) * 1000);
   if (period === 'day') {
-    return end.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    return end.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
   }
-  const start = new Date(periodStart('week', now) * 1000);
+  const { from } = periodRange('week', anchorMs);
+  const start = new Date(from * 1000);
   const sameMonth = start.getMonth() === end.getMonth();
   const left = start.toLocaleDateString(undefined, sameMonth ? { day: 'numeric' } : { day: 'numeric', month: 'short' });
   const right = end.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });

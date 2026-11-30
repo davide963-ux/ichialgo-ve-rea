@@ -28,7 +28,7 @@ import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
 import { signedPips } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
-import { drawResults, HEIGHT, WIDTH } from '../lib/resultsImage';
+import { SIZES, drawResults, type ImageFormat } from '../lib/resultsImage';
 import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
@@ -321,24 +321,34 @@ function CloseRow({
 function ResultsImage({ signals }: { signals: readonly import('../hooks/useSignalHistory').StoredSignal[] }) {
   const [period, setPeriod] = useState<Period>('day');
   const [symbol, setSymbol] = useState<string | null>(null);
+  const [format, setFormat] = useState<ImageFormat>('portrait');
+  /**
+   * The day being reported on, as YYYY-MM-DD.
+   *
+   * A results image is usually made the morning after, so "today" is the
+   * wrong default to be stuck with — the admin picks the day, and a week
+   * is that day plus the six before it.
+   */
+  const [day, setDay] = useState(() => toInputDate(Date.now()));
   const canvas = useRef<HTMLCanvasElement>(null);
 
-  const pairs = useMemo(
-    () => [...new Set(signals.map((s) => s.symbol))].sort(),
-    [signals],
-  );
+  const anchor = useMemo(() => fromInputDate(day), [day]);
+  const pairs = useMemo(() => [...new Set(signals.map((s) => s.symbol))].sort(), [signals]);
 
   const spec = useMemo(() => {
-    const built = buildPeriod(signals, { period, symbol });
+    const built = buildPeriod(signals, { period, symbol, anchor });
     return {
       title: symbol ?? 'All pairs',
-      period: `${period === 'day' ? 'Today' : 'Last 7 days'} · ${periodLabel(period)}`,
-      unit: built.unit,
+      period: periodLabel(period, anchor),
+      kicker: period === 'day' ? 'DAILY RESULTS' : 'WEEKLY RESULTS',
+      format,
       points: built.points,
+      byPair: symbol === null ? built.byPair : [],
+      totalPips: built.totalPips,
       trades: built.trades,
       wins: built.wins,
     };
-  }, [signals, period, symbol]);
+  }, [signals, period, symbol, anchor, format]);
 
   useEffect(() => {
     if (canvas.current) drawResults(canvas.current, spec);
@@ -352,58 +362,97 @@ function ResultsImage({ signals }: { signals: readonly import('../hooks/useSigna
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `ichialgo-${period}-${(symbol ?? 'all').replace('/', '')}.png`;
+      a.download = `ichialgo-${period}-${day}-${(symbol ?? 'all').replace('/', '')}-${format}.png`;
       a.click();
       // Revoked on the next tick: Safari needs the click to have happened.
       setTimeout(() => URL.revokeObjectURL(url), 0);
     }, 'image/png');
-  }, [period, symbol]);
+  }, [period, symbol, format, day]);
+
+  const size = SIZES[format];
 
   return (
     <section className="panel">
       <div className="panel-head">
         <h2>Results image</h2>
         <span className="muted">
-          {spec.trades} trade{spec.trades === 1 ? '' : 's'} closed in this period
+          {spec.trades} trade{spec.trades === 1 ? '' : 's'} closed · {signedPips(spec.totalPips)}
         </span>
       </div>
 
       <div className="admin-image-controls">
         <div className="seg">
           {(['day', 'week'] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              className={period === p ? 'on' : ''}
-              onClick={() => setPeriod(p)}
-            >
+            <button key={p} type="button" className={period === p ? 'on' : ''} onClick={() => setPeriod(p)}>
               {p === 'day' ? 'Daily' : 'Weekly'}
             </button>
           ))}
         </div>
+
+        <label>
+          <span className="muted">{period === 'day' ? 'Day' : 'Week ending'}</span>
+          <input
+            type="date"
+            value={day}
+            max={toInputDate(Date.now())}
+            onChange={(e) => e.target.value && setDay(e.target.value)}
+          />
+        </label>
+
         <label>
           <span className="muted">Pair</span>
           <select value={symbol ?? ''} onChange={(e) => setSymbol(e.target.value || null)}>
-            <option value="">All pairs (in R)</option>
+            <option value="">All pairs</option>
             {pairs.map((p) => (
               <option key={p} value={p}>
-                {p} (in pips)
+                {p}
               </option>
             ))}
           </select>
         </label>
-        <button type="button" className="btn" onClick={download} disabled={spec.trades === 0}>
+
+        <label>
+          <span className="muted">Format</span>
+          <select value={format} onChange={(e) => setFormat(e.target.value as ImageFormat)}>
+            {(Object.keys(SIZES) as ImageFormat[]).map((f) => (
+              <option key={f} value={f}>
+                {SIZES[f].label} · {SIZES[f].w}×{SIZES[f].h}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <button type="button" className="btn" onClick={download}>
           Download PNG
         </button>
       </div>
 
-      {/* Rendered at 2x and shown at CSS width, so the download is sharp. */}
-      <canvas ref={canvas} className="admin-canvas" style={{ aspectRatio: `${WIDTH} / ${HEIGHT}` }} />
+      {/* Drawn at 2x and shown at CSS width, so the download is sharp. */}
+      <canvas
+        ref={canvas}
+        className="admin-canvas"
+        style={{ aspectRatio: `${size.w} / ${size.h}`, maxWidth: format === 'story' ? 300 : 420 }}
+      />
 
       <p className="muted admin-note">
-        All pairs are plotted in <strong>R</strong> — each result divided by the risk that trade took —
-        because a USD/JPY pip and a EUR/USD pip are different amounts of money. Pick one pair to see pips.
+        Totals are in pips across every pair. A USD/JPY pip and a EUR/USD pip are not the same amount of
+        money, so the combined figure adds unlike things — the per-pair split underneath it is where the
+        parts stay visible.
       </p>
     </section>
   );
+}
+
+/** YYYY-MM-DD in local time, which is what <input type="date"> speaks. */
+function toInputDate(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** Back to a local-noon timestamp — noon, so no time zone can shift the day. */
+function fromInputDate(value: string): number {
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return Date.now();
+  return new Date(y, m - 1, d, 12, 0, 0).getTime();
 }

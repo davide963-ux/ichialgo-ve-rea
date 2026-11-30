@@ -1817,7 +1817,8 @@ select.input {
 
 .admin-trade-form select,
 .admin-trade-form input,
-.admin-image-controls select {
+.admin-image-controls select,
+.admin-image-controls input {
   padding: 8px 10px;
   font: inherit;
   font-size: var(--fs-sm);
@@ -1883,10 +1884,11 @@ select.input {
 }
 
 /* The canvas is drawn at 2x and shown at CSS width, so the PNG is sharp. */
+/* The canvas carries its own aspect ratio and max width from the chosen
+   Instagram format, so this only has to not fight them. */
 .admin-canvas {
   display: block;
   width: 100%;
-  max-width: 780px;
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
 }
