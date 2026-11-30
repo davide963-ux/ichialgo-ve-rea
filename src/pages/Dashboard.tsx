@@ -1,10 +1,23 @@
 /**
  * Market scanner — live prices, and where each pair sits against its Kijun.
  *
- * The signals shown here are computed IN THE BROWSER from the candles the
- * charts already hold. An earlier version had a server-side scanner writing
- * its own opinion to a database while the page computed another, and the two
- * could disagree with nothing saying which was right. One source now.
+ * TWO COMPUTATIONS LIVE ON THIS PAGE, AND THE STRIP MUST NOT MIX THEM
+ * ───────────────────────────────────────────────────────────────────
+ * The tables below are computed IN THE BROWSER from the candles the charts
+ * already hold, on whatever timeframe the selector says. The system that
+ * actually trades runs on the server, on 30M, and its positions and signals
+ * live in Postgres.
+ *
+ * The metric strip used to report the browser's numbers under the labels
+ * "In a trade" and "Signals today". That read as "you hold three positions"
+ * when the system held none — the strip was describing a simulation of a
+ * different timeframe, with no trade-from cutoff, stored nowhere, while the
+ * header card two inches away read the database and said zero.
+ *
+ * So anything the strip states as FACT about the system now comes from the
+ * database, through the same hook the header card uses. The one browser-side
+ * number left is explicitly labelled as a live view of the selected
+ * timeframe, because nothing stores a part-formed setup.
  */
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -16,6 +29,8 @@ import { SignalTable } from '../components/SignalTable';
 import { TimeframeSelector } from '../components/TimeframeSelector';
 import { DEFAULT_TIMEFRAME, isTimeframe, type Timeframe } from '../config/timeframes';
 import { useLastScanAt, useSignals, useSignalSummary, useStrategyStatus } from '../hooks/useSignals';
+import { useActiveSignals } from '../hooks/useActiveSignals';
+import { STRATEGY_CONFIG } from '../config/strategy';
 import { useNow } from '../hooks/useNow';
 import { formatAgo, formatClock } from '../lib/time';
 import { useMarketStore } from '../state/marketStore';
@@ -36,6 +51,11 @@ export function Dashboard() {
   const summary = useSignalSummary();
   const strategyStatus = useStrategyStatus();
   const lastScanAt = useLastScanAt();
+  /**
+   * The system's own state: the same source as the header card, the history
+   * page and the Telegram messages. One number per question, site-wide.
+   */
+  const { signals: openTrades, configured: dbConfigured, recordedToday } = useActiveSignals();
   const [side, setSide] = useState<'all' | 'LONG' | 'SHORT'>('all');
   const now = useNow();
 
@@ -52,12 +72,24 @@ export function Dashboard() {
   const longs = useMemo(() => signals.filter((s) => s.direction === 'LONG').length, [signals]);
 
   const modeLabel = mode === 'stream' ? 'Streaming' : mode === 'poll' ? 'Polling' : 'Connecting';
-  const strategyHint =
+  /**
+   * Names the SELECTED timeframe, and is only used on the one card that is
+   * genuinely computed here. The traded timeframe is a different thing and
+   * is stated separately, below.
+   */
+  const previewHint =
     strategyStatus === 'READY'
-      ? `Ichimoku system on ${timeframe}`
+      ? `Live view of ${timeframe} — not the traded record`
       : strategyStatus === 'ERROR'
         ? 'Strategy has no candles'
         : 'Loading candles…';
+  /**
+   * Em-dash, not 0, until the first poll lands or when no database is
+   * attached. Showing zero for "don't know" is how the strip misled in the
+   * first place.
+   */
+  const fromDb = (v: number | null): string | number => (!dbConfigured || v === null ? '—' : v);
+  const dbHint = dbConfigured ? `Recorded on ${STRATEGY_CONFIG.scanTimeframe} by the scanner` : 'No database attached';
 
   return (
     <main className="page">
@@ -76,22 +108,25 @@ export function Dashboard() {
 
       <section className="metric-strip" aria-label="Scanner overview">
         <MetricCard label="Markets" value={symbols.length} hint={`${quoteCount} priced by ${provider}`} />
+        {/*
+          The one browser-side number, and the only one that has to be:
+          nothing stores a part-formed setup, because a setup that never
+          completes is not an event the history should carry. Renamed from
+          "Setups pending", which read like a second strategy rather than
+          the one system's two-stage entries mid-formation.
+        */}
         <MetricCard
-          label="Setups pending"
+          label="Waiting on confirmation"
           value={summary.active}
-          hint={strategyStatus === 'READY' ? 'Setups part-formed, waiting to complete' : strategyHint}
+          hint={previewHint}
           accent={summary.active > 0}
         />
         <MetricCard
           label="In a trade"
-          value={summary.inTrade}
-          hint={
-            strategyStatus === 'READY'
-              ? 'One trade per pair — these are silent until it resolves'
-              : strategyHint
-          }
+          value={fromDb(openTrades === null ? null : openTrades.length)}
+          hint={dbConfigured ? 'One trade per pair — silent until it resolves' : dbHint}
         />
-        <MetricCard label="Signals today" value={summary.today} hint={strategyHint} />
+        <MetricCard label="Signals today" value={fromDb(recordedToday)} hint={dbHint} />
         <MetricCard label="Connection" value={<MarketStatus />} hint={`${modeLabel}, synced ${formatAgo(lastContact, now)}`} />
         <MetricCard
           label="Last market update"
@@ -142,7 +177,7 @@ export function Dashboard() {
               ? `None of the ${signals.length} signals are ${side.toLowerCase()}s. Switch to both to see them.`
               : strategyStatus === 'READY'
                 ? `Watching ${symbols.length} pairs on ${timeframe}. No breakout or pullback has completed yet.`
-                : strategyHint
+                : previewHint
           }
         />
       </section>

@@ -35,6 +35,7 @@ import {
   resetClient,
   setDriver,
   signalStats,
+  countSignalsSince,
   lastRun,
   startRun,
 } from './db.mjs';
@@ -348,6 +349,36 @@ run('db.mjs against PostgreSQL', () => {
     const id = await startRun({}, env);
     const [r] = await pool.query('select source from scanner_runs where id = $1', [id]).then((x) => x.rows);
     expect(r.source).toBeNull();
+  });
+
+  describe('countSignalsSince — the dashboard\'s "signals today"', () => {
+    it('is zero, not an error, when nothing has been recorded', async () => {
+      expect(await countSignalsSince(0, env)).toBe(0);
+    });
+
+    it('counts only what was detected at or after the moment given', async () => {
+      // detected_at, not bar_time: the question is "what did the scanner
+      // find today", and a catch-up run can record an old bar today.
+      await recordSignals(
+        [
+          row({ id: 'early', detected_at: 1_700_000_000 }),
+          row({ id: 'late', symbol: 'USD/JPY', bar_time: 1_700_003_600, detected_at: 1_700_090_000 }),
+        ],
+        env,
+      );
+      expect(await countSignalsSince(0, env)).toBe(2);
+      expect(await countSignalsSince(1_700_000_000, env)).toBe(2);
+      expect(await countSignalsSince(1_700_000_001, env)).toBe(1);
+      expect(await countSignalsSince(1_700_090_001, env)).toBe(0);
+    });
+
+    it('ignores rows from retired strategies', async () => {
+      // The table still holds observations from rules that no longer run.
+      // Counting them under "signals today" would report another
+      // strategy's work as this one's.
+      await recordSignals([row({ id: 'old-rule', strategy: 'ema50-touch', detected_at: 1_700_090_000 })], env);
+      expect(await countSignalsSince(0, env)).toBe(0);
+    });
   });
 
   describe('lastRun — the heartbeat the staleness indicator reads', () => {

@@ -488,6 +488,28 @@ export async function signalStats(env = process.env, strategies = STRATEGIES) {
     order by strategy, entry_type, symbol`;
 }
 
+/**
+ * How many signals this strategy has recorded since a moment.
+ *
+ * `since` is epoch SECONDS and comes from the caller, because "today" is the
+ * reader's today: the server has no idea what midnight means to whoever is
+ * looking. The dashboard sends its own local midnight rather than having
+ * this guess at UTC and label a guess as "today".
+ *
+ * Counted in the database rather than by fetching rows and filtering them in
+ * the browser — the dashboard needs the number, not the rows, and this is
+ * one cheap aggregate against an indexed column.
+ */
+export async function countSignalsSince(since, env = process.env, strategies = STRATEGIES) {
+  const q = sql(env);
+  const [row] = await q`
+    select count(*)::int as n
+    from signals
+    where strategy = any(${strategies})
+      and detected_at >= to_timestamp(${since})`;
+  return Number(row?.n ?? 0);
+}
+
 // ── run log ───────────────────────────────────────────────────────────────
 
 /**

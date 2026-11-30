@@ -54,6 +54,13 @@ export interface ActiveState {
    * the first second of every page load, claim the scanner is dead.
    */
   lastScan: LastScan | null | undefined;
+  /**
+   * Signals recorded since the reader's own local midnight, or null before
+   * the first answer. Counted by the database, not by filtering rows here:
+   * the dashboard wants the number, and a browser-side count would have to
+   * fetch every row of the day to produce it.
+   */
+  recordedToday: number | null;
   reload: () => void;
 }
 
@@ -114,20 +121,36 @@ export const toLastScan = (r: Record<string, unknown>): LastScan => {
  * irregular — so a faster poll would be asking a question whose answer
  * cannot have changed.
  */
+/** Local midnight, in epoch seconds — the reader's "today", not the server's. */
+const localMidnight = (): number => {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return Math.floor(d.getTime() / 1000);
+};
+
 export function useActiveSignals(everyMs = 60_000): ActiveState {
   const [signals, setSignals] = useState<ActiveSignal[] | null>(null);
   const [configured, setConfigured] = useState(true);
   const [lastScan, setLastScan] = useState<LastScan | null | undefined>(undefined);
+  const [recordedToday, setRecordedToday] = useState<number | null>(null);
   const alive = useRef(true);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/signals?open=1', { headers: { accept: 'application/json' } });
+      /**
+       * Midnight is recomputed per request, not captured once. A tab left
+       * open overnight would otherwise keep counting against yesterday's
+       * midnight and quietly report a two-day total as "today".
+       */
+      const res = await fetch(`/api/signals?open=1&since=${localMidnight()}`, {
+        headers: { accept: 'application/json' },
+      });
       if (!res.ok) return; // keep the last good answer
       const body = (await res.json()) as {
         configured?: boolean;
         open?: Record<string, unknown>[];
         lastScan?: Record<string, unknown> | null;
+        recordedSince?: number | null;
       };
       if (!alive.current) return;
       setConfigured(body.configured !== false);
@@ -141,6 +164,7 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
       if ('lastScan' in body) {
         setLastScan(body.lastScan ? toLastScan(body.lastScan) : null);
       }
+      if (typeof body.recordedSince === 'number') setRecordedToday(body.recordedSince);
     } catch {
       // Ambient chrome: a dropped poll is not worth telling anyone about.
     }
@@ -164,5 +188,5 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
     };
   }, [load, everyMs]);
 
-  return { signals, configured, lastScan, reload: load };
+  return { signals, configured, lastScan, recordedToday, reload: load };
 }

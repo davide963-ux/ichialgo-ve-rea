@@ -5,6 +5,7 @@
  *   ?symbol=EUR/USD     one pair, or omit for all
  *   ?stats=1            per-pair totals instead of rows
  *   ?open=1             the trades still running, plus the scanner heartbeat
+ *   ?open=1&since=EPOCH how many signals were recorded since that second
  *
  * Read-only and unauthenticated, like the rest of the app's data routes: it
  * serves this project's own observations about public price data, and the
@@ -14,7 +15,7 @@
  * `configured: false` rather than an error, so the page can say "no history
  * yet" instead of showing a failure for a feature that simply is not set up.
  */
-import { isConfigured, lastRun, openTrades, recentSignals, signalStats } from '../server/db.mjs';
+import { countSignalsSince, isConfigured, lastRun, openTrades, recentSignals, signalStats } from '../server/db.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -60,8 +61,21 @@ export default async function handler(req, res) {
        * the same 15s cache. Asking for them separately would mean a second
        * poll on every page for a value that changes at the same moment.
        */
-      const [open, run] = await Promise.all([openTrades(), lastRun()]);
-      return send(res, 200, { configured: true, open, lastScan: run }, 15);
+      /**
+       * `since` is the caller's own local midnight, in seconds. The server
+       * does not assume what "today" means to whoever is reading — a UTC
+       * guess labelled "today" on a dashboard is the kind of small lie that
+       * makes a number untrustworthy for everyone outside that zone.
+       */
+      const sinceRaw = Number(url.searchParams.get('since'));
+      const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : null;
+
+      const [open, run, recordedSince] = await Promise.all([
+        openTrades(),
+        lastRun(),
+        since === null ? Promise.resolve(null) : countSignalsSince(since),
+      ]);
+      return send(res, 200, { configured: true, open, lastScan: run, recordedSince }, 15);
     }
     if (url.searchParams.get('stats')) {
       return send(res, 200, { configured: true, stats: await signalStats() }, 30);
