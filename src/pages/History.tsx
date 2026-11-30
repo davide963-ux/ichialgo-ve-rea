@@ -33,6 +33,7 @@
  */
 import { useMemo, useState } from 'react';
 import { MetricCard } from '../components/MetricCard';
+import { entryTag } from '../config/entryLabels';
 import { PairResultStrip, summarisePairs } from '../components/PairResultStrip';
 import { useSignalHistory, type StoredSignal } from '../hooks/useSignalHistory';
 import { formatNumber } from '../lib/format';
@@ -244,7 +245,7 @@ export function History() {
                   {stats.map((s) => (
                     <tr key={`${s.strategy}|${s.entry_type}|${s.symbol}`}>
                       <td className="muted">
-                        {s.entry_type === null ? s.strategy : s.entry_type === 'breakout' ? 'KUMO BREAK' : 'PULLBACK'}
+                        {entryTag(s.entry_type, s.strategy)}
                       </td>
                       <td>{s.symbol}</td>
                       <td className="num muted">{s.total}</td>
@@ -292,7 +293,7 @@ export function History() {
                   {entries.map((id) => (
                     <label key={id} className={`chip${entry === id ? ' on' : ''}`}>
                       <input type="radio" name="hentry" checked={entry === id} onChange={() => setEntry(id)} />
-                      {id === 'breakout' ? 'kumo break' : id}
+                      {entryTag(id, id).toLowerCase()}
                     </label>
                   ))}
                 </div>
@@ -341,11 +342,7 @@ export function History() {
                       <tr key={s.id}>
                         <td className="muted">{stamp(s.bar_time)}</td>
                         <td className="muted">
-                          {s.entry_type === null
-                            ? s.strategy
-                            : s.entry_type === 'breakout'
-                              ? 'KUMO BREAK'
-                              : 'PULLBACK'}
+                          {entryTag(s.entry_type, s.strategy)}
                         </td>
                         <td>{s.symbol}</td>
                         <td>

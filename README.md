@@ -640,6 +640,101 @@ strategy — so it is a config flag, `chikouFiltersPullback`, measured both ways
 through the same harness. Turning it off admits ~8 more trades and moves the
 average by 0.2 pips: it decides very little, which is itself worth knowing.
 
+### Audit against the sources: four sentences the default does not enforce
+
+Re-read against both sources — OANDA's guide and HowToTrade's *Ichimoku Cloud
+Trading Strategy* PDF — the detector follows the rules closely, with four
+gaps. Each is now a config switch. **Live runs with only D (`pullbackSameBar`)
+on**; A, B and C are off. Tests in
+`ichimokuSystem.test.ts` prove on real bars both that the detector breaks the
+sentence with the switch off and that the switch stops it. They also pin the
+live combination.
+
+| Switch | Sentence it enforces | What the detector does with it off |
+|---|---|---|
+| `pullbackNeedsCloudColour` | OANDA: *"Price above the Cloud (**green coloured**)"*; HowToTrade: *"price is above a green cloud"* | takes a long above a **red** cloud |
+| `maxDipBeyondLine` (e.g. `0.15` × 26-bar range) | *"touches or dips **slightly** below"* | counts any plunge through Kijun as a touch |
+| `twistMustCross` | *"Cloud is **turning** bullish (Span A **crossing** above span B)"*; HowToTrade: *"turns from red to green"* | fires if the leading cloud was **already** green |
+| `pullbackSameBar` | the four pullback conditions, read on one candle | needs the confirming close on a **later** bar than the touch |
+
+Measured on the five 1H fixtures at 1 pip of cost:
+
+| Variant | Trades | Avg pips | 95% interval | Pullback | Breakout | Split, 1st / 2nd half |
+|---|---|---|---|---|---|---|
+| Default (today) | 1194 | +0.13 | −1.33 … +1.59 | +0.26 | −0.03 | pull +1.43 / −0.94 · brk −0.49 / +0.42 |
+| cloud colour | 1049 | −0.12 | −1.65 … +1.40 | −0.11 | −0.13 | pull +1.71 / −2.03 |
+| dip ≤ 0.15 × range | 1159 | +0.05 | −1.46 … +1.55 | +0.11 | −0.03 | pull +1.63 / −1.44 |
+| twist must cross | 680 | −0.08 | −2.12 … +1.96 | −0.51 | **+0.87** | brk −0.37 / +2.10 |
+| **same-bar pullback (live)** | **1204** | **+0.58** | **−0.89 … +2.06** | **+0.99** | **−0.02** | pull +2.11 / −0.15 · all trades +1.13 / +0.03 (was +0.63 / −0.36) |
+| strict OANDA (colour + dip + cross) | 561 | +0.15 | −2.12 … +2.42 | −0.28 | +0.87 | — |
+| A + D | 1061 | −0.30 | −1.83 … +1.23 | +0.10 | −0.75 | all trades +0.37 / −0.97 |
+
+**Following the rules more literally does not create an edge.** Every interval
+spans zero. Two results are worth watching: `pullbackSameBar` improves the
+pullback in **both** halves of the data, and `twistMustCross` improves the
+breakout in both halves but costs the pullback, because a breakout that waits
+longer for a real cross blocks pullbacks while it waits.
+
+**Why D alone, and not A + D.** A + D measured worse than either switch alone
+and worse than the old default in both halves. It dropped breakouts from
+−0.03 to −0.75 although neither switch touches the breakout rule: with one
+trade per pair, changing which pullbacks fire changes when each pair is free,
+and so which breakouts it takes. D alone beats the old default in both halves.
+It is still inside the noise. The figures in **What it says, at 1 pip of
+cost** below are for the old default (all switches off).
+
+Not done, and noted: HowToTrade's **Kumo retest** entry (break, pull back
+*to the cloud*, hold, enter) has no equivalent here: a dip into the cloud
+expires the pullback instead. Separately, TradingView's built-in Ichimoku is
+understood to plot the Senkou spans and Chikou at an offset of
+`displacement − 1` (25 bars), while this code shifts by 26. If so, the cloud
+here sits one bar off the charts in OANDA's examples. That is unverified, so
+check it against a live chart before changing anything.
+
+### Entry C: the Kumo retest (built, off in live)
+
+HowToTrade's *"Ichimoku Cloud Break – Pullback Strategy"*: after price is
+clear of the cloud, *"wait for the price to pull back to the green Ichimoku
+Cloud"* and, *"once the price tests the Ichimoku cloud channel and fails to
+break it, … enter a position with a tight stop-loss"*. Before this, a dip
+that closed inside the cloud simply cancelled the pullback setup, so the trade
+could not exist. It is `kumoRetest` in `config/ichimokuStrategy.ts`.
+
+```
+prev bar closed clear of the cloud (above, for a long)
+        │
+low reaches the near edge, stays above the far edge, cloud green ─▶ ARM
+        │   closes INSIDE the cloud are allowed while it waits
+        │   cancelled by any low through the far edge, or after 26 bars
+        ▼
+a bar closes back above the cloud, bullish, cloud green, Chikou clear
+        │   may be the touch bar itself (a bounce)
+        ▼
+SIGNAL — stop just beyond the deepest low of the retest (+ 0.1 × 26-bar range)
+```
+
+It never replaces a breakout still waiting for its twist. It does replace a
+waiting pullback, because a dip that reached the cloud passed Kijun on the
+way. A close back out of the cloud while a retest waits is that retest's
+confirmation, not a new breakout.
+
+Measured on the five 1H fixtures at 1 pip of cost, against live (D on):
+
+| | All trades | Avg pips | 95% interval | Max DD | Halves | Retest trades |
+|---|---|---|---|---|---|---|
+| Live, no retest | 1204 | +0.58 | −0.89 … +2.06 | 995 | +1.13 / +0.03 | — |
+| + retest | 1225 | +0.84 | −0.66 … +2.33 | 706 | +1.52 / +0.15 | 153 at **−0.59** |
+| + retest, Chikou off | 1289 | +0.93 | −0.50 … +2.37 | 738 | +1.62 / +0.24 | 217 at +0.30 |
+| + retest, 8-bar window | 1230 | +0.82 | −0.67 … +2.30 | 721 | +1.43 / +0.19 | 151 at −0.32 |
+
+**Why it is off.** The system improves with the retest on, but the retest's own
+trades lose (−0.59, interval −4.92 … +3.73). The gain is in the breakouts,
+which go from −0.02 to +0.92: with one trade per pair, a retest that fires
+keeps the pair busy and so crowds out breakouts. That is a side effect of
+timing, not evidence that the retest works, and it is the kind of result that
+does not carry over to new data. Its average stop is 30 pips against the
+pullback's 35, so it is only a little tighter.
+
 ### The stops are structural, and the article does point at them
 
 An earlier draft of this README said the article gives nothing about stops.

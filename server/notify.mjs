@@ -78,7 +78,7 @@ const pipText = (v) => {
   return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(1)} pip`;
 };
 
-const ENTRY_LABEL = { breakout: 'KUMO BREAK', pullback: 'PULLBACK' };
+const ENTRY_LABEL = { breakout: 'KUMO BREAK', pullback: 'PULLBACK', retest: 'KUMO RETEST' };
 
 /**
  * A new signal, as a message.
