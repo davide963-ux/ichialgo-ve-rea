@@ -1,18 +1,15 @@
 /**
  * The scanner's two pure decisions: what to record, and when a trade is over.
  *
- * These exist because the live history and the backtest MUST agree. If the
- * scanner counts a fill the backtest would refuse, or credits a target on the
- * entry bar, the history will quietly show a better strategy than the one the
- * backtest measured — and the difference will look like a real edge. The last
- * test in this file pins that agreement on real candles rather than trusting
- * the two to stay in step by inspection.
+ * Both are pinned directly here. They used to be cross-checked against a
+ * backtest engine as well; that engine has been removed, so these tests —
+ * and the end-to-end suite in scanner.e2e.test.mjs — are what hold the
+ * entry and exit rules in place.
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resolveOpenTrade, scannerConfig, signalRow } from './scanner.mjs';
 import { TIMEFRAME_SECONDS, analyseIchimoku, pipSize, ticketLevels } from './strategy.bundle.mjs';
-import { backtest } from '../src/services/strategy/backtest';
 
 const bar = (time, o, h, l, c) => ({ time, open: o, high: h, low: l, close: c, volume: null, complete: true });
 
@@ -248,7 +245,7 @@ describe('resolveOpenTrade', () => {
     expect(out.resultPips).toBeCloseTo(-10, 6);
   });
 
-  it('gives an ambiguous bar to the stop, same as the backtest', () => {
+  it('gives an ambiguous bar to the stop', () => {
     const candles = [bar(1000, 1.1, 1.1, 1.1, 1.1), bar(2000, 1.1, 1.103, 1.098, 1.1)];
     expect(resolveOpenTrade(openTrade(), candles).result).toBe('sl');
   });
@@ -285,83 +282,5 @@ describe('resolveOpenTrade', () => {
 
   it('does not expire anything when the provider returned no candles at all', () => {
     expect(resolveOpenTrade(openTrade({ bar_time: 1000 }), [])).toBeNull();
-  });
-});
-
-/**
- * The agreement test.
- *
- * Replay a real fixture through the backtest, then through the scanner's own
- * two functions, and require the same verdict on every trade the backtest
- * took. This is the test that would fail if someone "fixed" one of the rules
- * in one place and not the other.
- */
-describe('the scanner and the backtest reach the same verdict', () => {
-  const csv = readFileSync(new URL('../fixtures/market/EURUSD_1H.csv', import.meta.url), 'utf8');
-  const candles = csv
-    .trim()
-    .split('\n')
-    .slice(1)
-    .map((line) => {
-      const [t, o, h, l, c] = line.split(',').map(Number);
-      return { time: t, open: o, high: h, low: l, close: c, volume: null, complete: true };
-    });
-
-  it('agrees on outcome and pips for every trade the backtest opened', () => {
-    // No spread on either side: the scanner records raw pips, so the
-    // comparison has to ask the backtest for raw pips too.
-    const bt = backtest(candles, 'EUR/USD', '1H', { costPips: 0 });
-    const byId = new Map(bt.trades.map((t) => [t.id, t]));
-
-    const { signals } = analyseIchimoku(candles, 'EUR/USD', '1H');
-
-    let compared = 0;
-    for (const s of signals) {
-      const trade = byId.get(s.id);
-      if (!trade) continue; // the backtest was already in a position: not comparable
-      const row = signalRow(s, 0);
-      expect(row, `no ticket for ${s.id}`).not.toBeNull();
-
-      // Same levels, to the stored precision.
-      expect(row.entry).toBeCloseTo(trade.entry, 10);
-      expect(row.stop_loss).toBeCloseTo(trade.stop, 10);
-      expect(row.take_profit).toBeCloseTo(trade.target, 10);
-      expect(row.stop_pips).toBeCloseTo(trade.stopPips, 8);
-
-      const outcome = resolveOpenTrade({ ...row, bar_time: s.barTime }, candles);
-      expect(outcome?.result ?? 'open', `exit disagrees on ${s.id}`).toBe(trade.exit);
-      if (trade.pips !== null) {
-        expect(outcome?.resultPips ?? null, `pips disagree on ${s.id}`).toBeCloseTo(trade.pips, 6);
-      }
-      compared++;
-    }
-
-    // Guard the guard: a comparison that silently compared nothing would pass.
-    expect(compared, 'the fixture must produce comparable trades').toBeGreaterThan(20);
-  });
-
-  /**
-   * The scanner and the backtest now see the SAME trades, exactly.
-   *
-   * This test used to assert a superset: the scanner recorded every signal in
-   * its window while the backtest traded one position at a time, so the
-   * stored history was always larger than the measured result. That gap was
-   * not a design, it was a bug — one pair could hold eight simultaneous open
-   * trades in the database while the backtest reported one, and the two were
-   * measuring different strategies with nothing saying which was right.
-   *
-   * One trade per pair now lives in the detector, so both sides inherit it
-   * and the sets are identical. Equality is a far stronger property than
-   * containment, and it is the one that makes the stored history and the
-   * published backtest comparable at all.
-   */
-  it('records exactly the trades the backtest takes — no more, no fewer', () => {
-    const bt = backtest(candles, 'EUR/USD', '1H', { costPips: 0 });
-    const { signals } = analyseIchimoku(candles, 'EUR/USD', '1H');
-    const recorded = signals.map((s) => signalRow(s, 0)).filter(Boolean).map((r) => r.id);
-
-    expect(bt.trades.length, 'the fixture must produce trades').toBeGreaterThan(20);
-    expect([...recorded].sort()).toEqual(bt.trades.map((t) => t.id).sort());
-    expect(bt.skippedWhileOpen, 'nothing should be crowded out any more').toBe(0);
   });
 });

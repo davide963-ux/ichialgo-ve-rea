@@ -19,3 +19,32 @@ export function signedPips(v: number | null | undefined, digits = 1): string {
   const sign = v > 0 ? '+' : v < 0 ? '\u2212' : '';
   return `${sign}${Math.abs(v).toFixed(digits)} pips`;
 }
+
+/**
+ * Net pips from the levels recorded, less the cost of doing the trade.
+ *
+ * Lives here rather than in the strategy because it is arithmetic about a
+ * pair's pip size, and because the backtest engine it used to sit in has
+ * been removed. The scanner and the manual close are its only callers.
+ *
+ * `costPrice` is in price units, so it is subtracted BEFORE the pip division —
+ * a 1-pip spread on EUR/USD and on USD/JPY is a different price distance, and
+ * dividing first would charge the wrong amount on one of them.
+ *
+ * Returns null when the levels are unusable (a zero or non-finite stop
+ * distance), which is the same thing `ticketLevels` guards against upstream.
+ */
+export function pipsOf(
+  symbol: string,
+  direction: 'LONG' | 'SHORT',
+  entry: number,
+  stop: number,
+  exitPrice: number,
+  costPrice = 0,
+): number | null {
+  const risk = Math.abs(entry - stop);
+  if (!Number.isFinite(risk) || risk === 0) return null;
+  const move = direction === 'LONG' ? exitPrice - entry : entry - exitPrice;
+  if (!Number.isFinite(move)) return null;
+  return (move - costPrice) / pipSize(symbol);
+}

@@ -8,8 +8,6 @@ export type { IchimokuAnalysis } from './ichimokuSystem';
 export { ichimokuContext, minBarsFor } from './ichimokuBars';
 export { futureCloudZone, zoneStrength } from './cloudZones';
 export { buildSignal, requiredPassed, signalId, signalTimeMs } from './signalTicket';
-export { backtest, combine, equityCurve, measure, pipsOf, resolveBar } from './backtest';
-export type { BacktestExit, BacktestFilters, BacktestMetrics, BacktestResult, BacktestTrade, Portfolio } from './backtest';
 export { signalMarkers } from './chartMarkers';
 export type { TouchMarker } from './chartMarkers';
 export { calculatorLink, planFromSignal, ticketLevels } from './tradePlan';

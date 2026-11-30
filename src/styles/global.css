@@ -285,52 +285,6 @@ a {
 .chart-block { margin: 18px 0; }
 .chart-block .panel-title { margin-bottom: 8px; }
 
-/* Equity curve. One series, so one hue and no legend. */
-.equity-figure { margin: 0; }
-.equity-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  overflow: visible;
-}
-.equity-line {
-  fill: none;
-  stroke: var(--mint);
-  stroke-width: 2;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-.equity-baseline {
-  stroke: var(--line-strong);
-  stroke-width: 1;
-  stroke-dasharray: 3 4;
-}
-.equity-baseline-label,
-.equity-end {
-  font-family: var(--font-num);
-  font-size: 10px;
-}
-.equity-baseline-label { fill: var(--faint); }
-.equity-end { fill: var(--text-2); }
-.equity-end.pos { fill: var(--mint); }
-.equity-end.neg { fill: var(--red); }
-.equity-dot {
-  fill: var(--mint);
-  /* Surface ring, so the marker stays readable over the line. */
-  stroke: var(--panel);
-  stroke-width: 2;
-}
-.equity-crosshair {
-  stroke: var(--line-strong);
-  stroke-width: 1;
-}
-.equity-caption {
-  margin-top: 8px;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-  min-height: 1.2em;
-}
-
 /* Jargon, folded away until asked for. */
 .advanced {
   margin-top: 20px;
@@ -573,7 +527,7 @@ a {
 /* ═════════════════════ Metric strip ═════════════════════ */
 /*
  * Equal columns, one per card, however many there are: the dashboard has five
- * and the backtest six. `auto-fit` would collapse them at narrow widths into
+ * and six elsewhere. `auto-fit` would collapse them at narrow widths into
  * rows of uneven height, so the count is taken from the markup with
  * grid-auto-flow instead and the whole strip wraps as one unit below.
  */
@@ -587,22 +541,6 @@ a {
   overflow: hidden;
 }
 
-/*
- * The JPY/non-JPY pip warning above the backtest totals. It qualifies the
- * numbers directly below it, so it sits tight to them and is tinted rather
- * than boxed: a full banner here would outweigh the figures it annotates.
- */
-.backtest-unit-note {
-  margin: 0 0 -6px;
-  padding: 10px 14px;
-  border: 1px solid var(--ema-line);
-  border-radius: var(--r-md);
-  background: var(--ema-soft);
-  line-height: 1.5;
-}
-.backtest-unit-note strong {
-  color: var(--ema);
-}
 .metric {
   padding: 16px 20px 18px;
   border-left: 1px solid var(--line);
@@ -1145,7 +1083,7 @@ select.input {
   font-size: var(--fs-xs);
 }
 
-/* ═════════════════════ Equity / backtest / calculator ═════════════════════ */
+/* ═══════════════════════════ Calculator ═══════════════════════════════ */
 .grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1467,7 +1405,7 @@ select.input {
    Chips rather than <select>s: every option and the current choice are
    visible at once, which matters when the choice changes the headline
    number on the same screen. */
-.backtest-controls {
+.history-controls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 20px 28px;

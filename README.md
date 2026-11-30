@@ -903,19 +903,27 @@ Two files, deliberately split:
 
 Both assert **it reads no bar it could not have seen**. That is the test
 everything else rests on: a strategy that peeks at later bars prints an edge
-that does not exist, and nothing downstream can detect it — the backtest, the
-metrics and the confidence interval are all computed faithfully from a
-fiction.
+that does not exist, and nothing downstream can detect it — every metric and
+confidence interval is computed faithfully from a fiction.
 
-### The backtest
+### Where these figures came from
 
-**There is no backtest page any more.** What it showed — the strategy
-replayed over checked-in candles — is a measurement tool rather than a
-product feature, and it now lives in the tests, in `backtest.ts` and in this
-section. The site shows what the strategy has actually SAID, per pair, on
-the signals page. `backtest()` still replays those fixtures through the same
-detector and the same `ticketLevels()` the live trade-plan card uses, which
-is where every figure below comes from.
+**The backtest has been removed — the page first, and now the engine.** It
+was a measurement tool, not a product feature, and it kept pulling attention
+and effort towards measuring the strategy instead of running it.
+
+So the numbers in the rest of this section are a RECORD, not something you
+can reproduce from this repository any more. They were measured by replaying
+the checked-in fixtures through the same detector and the same
+`ticketLevels()` the live trade-plan card uses, which is why they described
+the live rules at the time they were taken. They are kept because the
+reasoning around them — why entry is the bar's close, why an ambiguous bar
+goes to the stop, why an open trade counts as nothing — still governs the
+code. Treat the tables as history.
+
+What the site shows instead is what the strategy has actually SAID: the
+recorded signals, per pair, on the signals page, and their outcomes as price
+resolves them.
 
 | Rule | Why |
 |---|---|

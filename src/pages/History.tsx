@@ -282,7 +282,7 @@ export function History() {
               )}
             </div>
 
-            <div className="panel-body backtest-controls">
+            <div className="panel-body history-controls">
               <fieldset className="control-group">
                 <legend>Entry</legend>
                 <div className="chip-row">
