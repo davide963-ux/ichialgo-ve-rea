@@ -391,14 +391,16 @@ describe('the waiting windows', () => {
    * different one later; admit one and it blocks whatever came next.
    *
    * So tightening either window both adds and removes — on these bars,
-   * confirm=1 adds 8 and loses 4, twist=3 adds 9 and loses 5. Asserting a
+   * confirm=0 (same-bar pullbacks only) adds 4 and loses 8, twist=3 adds 12
+   * and loses 9. confirm=1 no longer bites: with same-bar confirmation on, a
+   * pullback that would confirm one bar later is rarely the one that counts. Asserting a
    * direction would be asserting something untrue, and the useful property
    * is the one below: the result still depends on the rule rather than on a
    * filter applied afterwards.
    */
   it('change the signal set rather than merely trimming it', () => {
     const wideIds = new Set(wide.signals.map((s) => s.id));
-    for (const over of [{ confirmWithinBars: 1 }, { twistWithinBars: 3 }]) {
+    for (const over of [{ confirmWithinBars: 0 }, { twistWithinBars: 3 }]) {
       const tight = run(over);
       const added = tight.signals.filter((x) => !wideIds.has(x.id));
       const lost = wide.signals.filter((x) => !new Set(tight.signals.map((y) => y.id)).has(x.id));
@@ -675,7 +677,8 @@ describe('rule-fidelity switches', () => {
     const wrongColour = (s: { direction: string; senkouA: number; senkouB: number }) =>
       s.direction === 'LONG' ? !(s.senkouA > s.senkouB) : !(s.senkouA < s.senkouB);
     const pulls = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'pullback');
-    expect(pulls({}).some(wrongColour), 'default takes pullbacks over the wrong-coloured cloud').toBe(true);
+    expect(ICHIMOKU.pullbackNeedsCloudColour, 'live runs with the rule on').toBe(true);
+    expect(pulls({ pullbackNeedsCloudColour: false }).some(wrongColour), 'without it, pullbacks over the wrong-coloured cloud').toBe(true);
     const strict = pulls({ pullbackNeedsCloudColour: true });
     expect(strict.length).toBeGreaterThan(0);
     expect(strict.filter(wrongColour)).toEqual([]);
@@ -717,7 +720,8 @@ describe('rule-fidelity switches', () => {
   it('pullbackSameBar: one candle can be both the touch and the confirming close', () => {
     const sameBar = (over: Partial<typeof ICHIMOKU>) =>
       run(over).signals.filter((s) => s.entryType === 'pullback' && barsAgo(touchCheck(s).detail) === 0);
-    expect(sameBar({}), 'default never confirms on the touch bar').toEqual([]);
+    expect(ICHIMOKU.pullbackSameBar, 'live runs with the rule on').toBe(true);
+    expect(sameBar({ pullbackSameBar: false }), 'without it, never confirms on the touch bar').toEqual([]);
     const strict = sameBar({ pullbackSameBar: true });
     expect(strict.length).toBeGreaterThan(0);
     for (const s of strict) {
@@ -728,8 +732,9 @@ describe('rule-fidelity switches', () => {
     }
   });
 
-  it('all switches off is exactly today', () => {
-    const off = run({ pullbackNeedsCloudColour: false, maxDipBeyondLine: null, twistMustCross: false, pullbackSameBar: false });
-    expect(off.signals.map((s) => s.id)).toEqual(run({}).signals.map((s) => s.id));
+  it('live has A (cloud colour) and D (same bar) on, B and C off', () => {
+    expect(ICHIMOKU).toMatchObject({ pullbackNeedsCloudColour: true, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
+    const explicit = run({ pullbackNeedsCloudColour: true, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
+    expect(explicit.signals.map((s) => s.id)).toEqual(run({}).signals.map((s) => s.id));
   });
 });
