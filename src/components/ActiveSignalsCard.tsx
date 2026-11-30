@@ -4,6 +4,7 @@ import { useActiveSignals, type ActiveSignal } from '../hooks/useActiveSignals';
 import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
 import { useNow } from '../hooks/useNow';
+import { entryTag } from '../config/entryLabels';
 import { pairToSlug } from '../config/pairs';
 import { SCAN_SOURCE_LABEL, scanHealth } from '../lib/scanHealth';
 
@@ -140,7 +141,7 @@ export function ActiveSignalsCard() {
                         <strong>{s.symbol}</strong>
                         <span className={`tag ${s.direction === 'LONG' ? 'pos' : 'neg'}`}>{s.direction}</span>
                         {s.entry_type && (
-                          <span className="muted">{s.entry_type === 'breakout' ? 'KUMO BREAK' : 'PULLBACK'}</span>
+                          <span className="muted">{entryTag(s.entry_type, '')}</span>
                         )}
                       </span>
                       <span className="active-row-bottom muted">

@@ -109,6 +109,31 @@ export interface IchimokuConfig {
    */
   pullbackSameBar: boolean;
 
+  // ── entry C: the Kumo retest (HowToTrade) ──────────────────────────────
+  /**
+   * Turn on the third entry: price clear of the cloud comes back to it,
+   * holds its far edge, and closes back out on the trade's candle.
+   *
+   * HowToTrade, "Ichimoku Cloud Break – Pullback Strategy": "wait for the
+   * price to pull back to the green Ichimoku Cloud" … "Once the price tests
+   * the Ichimoku cloud channel and fails to break it, you can safely enter a
+   * position with a tight stop-loss". And in its key-levels example: "when
+   * the price hits the Ichimoku cloud and bounces back upwards, we have a
+   * clear signal to enter".
+   *
+   * Without it, a dip that closes inside the cloud simply cancels the
+   * pullback setup, so this trade could never be taken.
+   */
+  kumoRetest: boolean;
+  /**
+   * How long a retest waits for its close back out of the cloud, in bars.
+   * OURS: the source gives no limit; 26 is one Kijun period, like the
+   * pullback's window.
+   */
+  retestWithinBars: number;
+  /** Require Chikou clear of its prior 26-period close on the retest too. */
+  chikouFiltersRetest: boolean;
+
   // ── the exit ───────────────────────────────────────────────────────────
   /**
    * How far beyond the structure the stop sits, as a fraction of the 26-bar
@@ -206,6 +231,9 @@ export const ICHIMOKU: IchimokuConfig = {
   maxDipBeyondLine: null,
   twistMustCross: false,
   pullbackSameBar: true,
+  kumoRetest: false,
+  retestWithinBars: 26,
+  chikouFiltersRetest: true,
   stopBuffer: 0.1,
   rewardMultiple: 3,
   targetMultiples: [1, 2, 3],
@@ -242,4 +270,4 @@ export const ICHIMOKU: IchimokuConfig = {
  * on, and it is why the breakout's stop is wider: a thick cloud is the
  * article's own measure of a more significant break, and it needs the room.
  */
-export type EntryType = 'breakout' | 'pullback';
+export type EntryType = 'breakout' | 'pullback' | 'retest';

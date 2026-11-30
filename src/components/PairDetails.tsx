@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { PENDING_TAG, PENDING_TEXT } from '../config/entryLabels';
 import type { Timeframe } from '../config/timeframes';
 import { useCandles } from '../hooks/useCandles';
 import { useNow } from '../hooks/useNow';
@@ -192,7 +193,7 @@ export function PairDetails({ symbol, timeframe, onTimeframeChange }: Props) {
             </span>
           ) : level?.pending ? (
             <span className="tag pos" title="A setup is part-formed on this pair and waiting for its confirmation">
-              {level.pending === 'breakout' ? 'BREAK PENDING' : 'PULLBACK PENDING'}
+              {PENDING_TAG[level.pending]}
             </span>
           ) : null}
         </div>
@@ -241,9 +242,7 @@ export function PairDetails({ symbol, timeframe, onTimeframeChange }: Props) {
                     ? `IN A TRADE — ${level.openTrade.direction}, since the ${formatPrice(symbol, level.openTrade.entry)} close`
                     : level.pending === null
                       ? 'WATCHING'
-                      : level.pending === 'breakout'
-                        ? 'BREAK — waiting for the span twist'
-                        : 'PULLBACK — waiting for a close through Kijun'}
+                      : PENDING_TEXT[level.pending]}
                 </dd>
               </div>
             </dl>

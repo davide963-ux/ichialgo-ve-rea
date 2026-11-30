@@ -1,3 +1,4 @@
+import { ENTRY_NAME, ENTRY_SOURCE } from '../config/entryLabels';
 import { formatNumber, formatPrice } from '../lib/format';
 import type { IchimokuSeries } from '../lib/indicators';
 import type { Candle } from '../services/marketData';
@@ -36,7 +37,7 @@ export function IchimokuPanel({
           {signal.score}/{signal.checksTotal}
         </span>
         <span className="panel-sub">
-          {signal.entryType === 'breakout' ? 'Kumo breakout' : 'Tenkan/Kijun pullback'} — rules by OANDA. Every
+          {ENTRY_NAME[signal.entryType]} — rules by {ENTRY_SOURCE[signal.entryType]}. Every
           check marked required passed, or this signal would not exist.
         </span>
       </div>

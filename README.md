@@ -691,6 +691,50 @@ understood to plot the Senkou spans and Chikou at an offset of
 here sits one bar off the charts in OANDA's examples. That is unverified, so
 check it against a live chart before changing anything.
 
+### Entry C: the Kumo retest (built, off in live)
+
+HowToTrade's *"Ichimoku Cloud Break – Pullback Strategy"*: after price is
+clear of the cloud, *"wait for the price to pull back to the green Ichimoku
+Cloud"* and, *"once the price tests the Ichimoku cloud channel and fails to
+break it, … enter a position with a tight stop-loss"*. Before this, a dip
+that closed inside the cloud simply cancelled the pullback setup, so the trade
+could not exist. It is `kumoRetest` in `config/ichimokuStrategy.ts`.
+
+```
+prev bar closed clear of the cloud (above, for a long)
+        │
+low reaches the near edge, stays above the far edge, cloud green ─▶ ARM
+        │   closes INSIDE the cloud are allowed while it waits
+        │   cancelled by any low through the far edge, or after 26 bars
+        ▼
+a bar closes back above the cloud, bullish, cloud green, Chikou clear
+        │   may be the touch bar itself (a bounce)
+        ▼
+SIGNAL — stop just beyond the deepest low of the retest (+ 0.1 × 26-bar range)
+```
+
+It never replaces a breakout still waiting for its twist. It does replace a
+waiting pullback, because a dip that reached the cloud passed Kijun on the
+way. A close back out of the cloud while a retest waits is that retest's
+confirmation, not a new breakout.
+
+Measured on the five 1H fixtures at 1 pip of cost, against live (D on):
+
+| | All trades | Avg pips | 95% interval | Max DD | Halves | Retest trades |
+|---|---|---|---|---|---|---|
+| Live, no retest | 1204 | +0.58 | −0.89 … +2.06 | 995 | +1.13 / +0.03 | — |
+| + retest | 1225 | +0.84 | −0.66 … +2.33 | 706 | +1.52 / +0.15 | 153 at **−0.59** |
+| + retest, Chikou off | 1289 | +0.93 | −0.50 … +2.37 | 738 | +1.62 / +0.24 | 217 at +0.30 |
+| + retest, 8-bar window | 1230 | +0.82 | −0.67 … +2.30 | 721 | +1.43 / +0.19 | 151 at −0.32 |
+
+**Why it is off.** The system improves with the retest on, but the retest's own
+trades lose (−0.59, interval −4.92 … +3.73). The gain is in the breakouts,
+which go from −0.02 to +0.92: with one trade per pair, a retest that fires
+keeps the pair busy and so crowds out breakouts. That is a side effect of
+timing, not evidence that the retest works, and it is the kind of result that
+does not carry over to new data. Its average stop is 30 pips against the
+pullback's 35, so it is only a little tighter.
+
 ### The stops are structural, and the article does point at them
 
 An earlier draft of this README said the article gives nothing about stops.
