@@ -225,15 +225,16 @@ for (const [csv, symbol] of PAIRS) {
 
       /**
        * "Pullback touches or dips slightly below Tenkan-sen or Kijun-sen."
-       * The touch is on an EARLIER bar than the confirming close — the shape
-       * of the setup, and the article's USD/JPY example has hours between.
+       * The touch is usually on an earlier bar than the confirming close —
+       * the article's USD/JPY example has hours between — and with
+       * `pullbackSameBar` on it may be the confirming bar itself.
        */
       it('has a real pullback to a line behind every signal', () => {
         for (const s of pullbacks) {
           const i = index.get(s.barTime)!;
           const long = s.direction === 'LONG';
           let touched = false;
-          for (let j = i - 1; j >= Math.max(1, i - ICHIMOKU.confirmWithinBars); j--) {
+          for (let j = ICHIMOKU.pullbackSameBar ? i : i - 1; j >= Math.max(1, i - ICHIMOKU.confirmWithinBars); j--) {
             const f = ctx.at(j);
             if (!f) continue;
             const line = f.tenkan === null ? f.kijun : long ? Math.max(f.tenkan, f.kijun) : Math.min(f.tenkan, f.kijun);
@@ -391,14 +392,16 @@ describe('the waiting windows', () => {
    * different one later; admit one and it blocks whatever came next.
    *
    * So tightening either window both adds and removes — on these bars,
-   * confirm=1 adds 8 and loses 4, twist=3 adds 9 and loses 5. Asserting a
+   * confirm=0 (same-bar pullbacks only) adds 10 and loses 18, twist=3 adds
+   * 11 and loses 13. confirm=1 no longer bites: with same-bar confirmation on, a
+   * pullback that would confirm one bar later is rarely the one that counts. Asserting a
    * direction would be asserting something untrue, and the useful property
    * is the one below: the result still depends on the rule rather than on a
    * filter applied afterwards.
    */
   it('change the signal set rather than merely trimming it', () => {
     const wideIds = new Set(wide.signals.map((s) => s.id));
-    for (const over of [{ confirmWithinBars: 1 }, { twistWithinBars: 3 }]) {
+    for (const over of [{ confirmWithinBars: 0 }, { twistWithinBars: 3 }]) {
       const tight = run(over);
       const added = tight.signals.filter((x) => !wideIds.has(x.id));
       const lost = wide.signals.filter((x) => !new Set(tight.signals.map((y) => y.id)).has(x.id));
@@ -653,5 +656,85 @@ describe('the trade-from cutoff', () => {
     expect(future.reason).toBe('ok');
     expect(future.level, 'the pair is still watchable, just not tradeable').not.toBeNull();
     expect(future.level!.openTrade).toBeNull();
+  });
+});
+
+/**
+ * The rule-fidelity switches. Each one is a sentence in the sources that the
+ * default detector does not enforce; every test proves two things on real
+ * bars — the default really does break the sentence (otherwise the switch is
+ * decoration), and the switch really does stop it.
+ */
+describe('rule-fidelity switches', () => {
+  const candles = parseCsv(eurusd);
+  const SYMBOL = 'EUR/USD';
+  const run = (over: Partial<typeof ICHIMOKU>) => analyseIchimoku(candles, SYMBOL, '1H', { ...ICHIMOKU, ...over }, 0);
+  const ctx = ichimokuContext(candles, SYMBOL, ICHIMOKU.rangePeriod);
+  const indexOf = new Map(candles.map((c, i) => [c.time, i]));
+  const touchCheck = (s: { checks: { label: string; detail: string }[] }) => s.checks.find((c) => c.label.startsWith('Pullback reached'))!;
+  const barsAgo = (detail: string) => (detail.startsWith('on this bar') ? 0 : Number(/^(\d+) bar/.exec(detail)![1]));
+
+  it('pullbackNeedsCloudColour: "Price above the Cloud (green coloured)"', () => {
+    const wrongColour = (s: { direction: string; senkouA: number; senkouB: number }) =>
+      s.direction === 'LONG' ? !(s.senkouA > s.senkouB) : !(s.senkouA < s.senkouB);
+    const pulls = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'pullback');
+    expect(pulls({ pullbackNeedsCloudColour: false }).some(wrongColour), 'without it, pullbacks over the wrong-coloured cloud').toBe(true);
+    const strict = pulls({ pullbackNeedsCloudColour: true });
+    expect(strict.length).toBeGreaterThan(0);
+    expect(strict.filter(wrongColour)).toEqual([]);
+  });
+
+  it('twistMustCross: "Cloud is turning bullish (Span A crossing above span B)"', () => {
+    // Since the break, was the leading cloud ever against the trade?
+    const crossedSinceBreak = (i: number, long: boolean) => {
+      const side = long ? 'above' : 'below';
+      for (let j = i; j >= 0; j--) {
+        const f = ctx.at(j);
+        if (!f || f.side !== side) return false;
+        if (f.aheadA !== null && f.aheadB !== null && (long ? !(f.aheadA > f.aheadB) : !(f.aheadA < f.aheadB))) return true;
+      }
+      return false;
+    };
+    const ok = (s: { barTime: number; direction: string }) => crossedSinceBreak(indexOf.get(s.barTime)!, s.direction === 'LONG');
+    const brk = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'breakout');
+    expect(brk({}).some((s) => !ok(s)), 'default fires on a cloud that was already the trade colour').toBe(true);
+    const strict = brk({ twistMustCross: true });
+    expect(strict.length).toBeGreaterThan(0);
+    expect(strict.filter((s) => !ok(s))).toEqual([]);
+  });
+
+  it('maxDipBeyondLine: "touches or dips SLIGHTLY below"', () => {
+    const LIMIT = 0.15;
+    const tooDeep = (s: Parameters<typeof touchCheck>[0] & { barTime: number; direction: string }) => {
+      const t = indexOf.get(s.barTime)! - barsAgo(touchCheck(s).detail);
+      const f = ctx.at(t)!;
+      return s.direction === 'LONG' ? f.bar.low < f.kijun - LIMIT * f.range : f.bar.high > f.kijun + LIMIT * f.range;
+    };
+    const pulls = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'pullback');
+    expect(pulls({}).some(tooDeep), 'default accepts a plunge through Kijun as a touch').toBe(true);
+    const strict = pulls({ maxDipBeyondLine: LIMIT });
+    expect(strict.length).toBeGreaterThan(0);
+    expect(strict.filter(tooDeep)).toEqual([]);
+  });
+
+  it('pullbackSameBar: one candle can be both the touch and the confirming close', () => {
+    const sameBar = (over: Partial<typeof ICHIMOKU>) =>
+      run(over).signals.filter((s) => s.entryType === 'pullback' && barsAgo(touchCheck(s).detail) === 0);
+    expect(ICHIMOKU.pullbackSameBar, 'live runs with the rule on').toBe(true);
+    expect(sameBar({ pullbackSameBar: false }), 'without it, never confirms on the touch bar').toEqual([]);
+    const strict = sameBar({ pullbackSameBar: true });
+    expect(strict.length).toBeGreaterThan(0);
+    for (const s of strict) {
+      const f = ctx.at(indexOf.get(s.barTime)!)!;
+      const long = s.direction === 'LONG';
+      expect(long ? f.bar.low <= (f.tenkan ?? -Infinity) : f.bar.high >= (f.tenkan ?? Infinity)).toBe(true);
+      expect(long ? f.bar.close > f.kijun && f.bar.close > f.bar.open : f.bar.close < f.kijun && f.bar.close < f.bar.open).toBe(true);
+    }
+  });
+
+  it('live has only D (same bar) on', () => {
+    expect(ICHIMOKU).toMatchObject({ pullbackNeedsCloudColour: false, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
+    const explicit = run({ pullbackNeedsCloudColour: false, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
+    expect(explicit.signals.map((s) => s.id)).toEqual(run({}).signals.map((s) => s.id));
   });
 });
