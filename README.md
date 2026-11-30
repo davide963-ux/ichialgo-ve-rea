@@ -1262,6 +1262,16 @@ strategy is evaluated on 30-minute bars, so that is useless. GitHub Actions
 schedules are free and unlimited on a public repository and go down to five
 minutes (`.github/workflows/scan.yml`).
 
+**A bar is finished when its clock says so.** The recording filter used to
+skip any signal whose bar was the NEWEST in the provider's response, as a
+stand-in for "still forming". But the next bar does not appear in the feed
+until a tick prints in it, so a scan seconds after a close still saw the
+just-closed bar as newest and refused it — the signal then waited for the
+whole next scan. Measured over a day of live rows, every signal landed 15
+minutes after its bar closed, never sooner, while scans were running every
+13. Comparing the bar's own close time against the clock removes that
+delay, and still refuses a genuinely forming bar.
+
 No signal is *lost* to a late trigger. Every run re-reads the last
 `SCAN_LOOKBACK_BARS` closed bars (48 by default — 24 hours on 30M), and the
 signal id is deterministic (`strategy|symbol|timeframe|barTime`) with

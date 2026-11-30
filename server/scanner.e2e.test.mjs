@@ -561,4 +561,54 @@ run('runScan end to end', () => {
     expect(third.advanced).toBe(0);
     expect(sent.filter((m) => m.includes('TARGET HIT'))).toEqual([]);
   });
+
+  /**
+   * A BAR IS RECORDED ON THE FIRST SCAN AFTER IT CLOSES.
+   *
+   * The old guard skipped any signal whose bar was the NEWEST in the
+   * provider's response, as a stand-in for "still forming". But the next
+   * bar does not appear in the feed until a tick prints in it, so a scan
+   * seconds after a close still saw the just-closed bar as newest and
+   * refused it — costing a full scan interval, every time. It was invisible
+   * because it looked like the cron running late.
+   *
+   * These two cases are the whole rule, and neither was asserted before.
+   */
+  describe('when a closed bar becomes recordable', () => {
+    /** The newest bar the detector actually produces a signal on. */
+    const newestSignalBar = async () => {
+      await runScan({ env, now: (candles[299].time + 10 * 3600) * 1000 });
+      const rows = await recentSignals({ limit: 1000 }, env);
+      const max = rows.reduce((a, r) => Math.max(a, Number(r.bar_time)), 0);
+      await pool.query('truncate signals, scanner_runs restart identity');
+      expect(max, 'the fixture must produce a signal to test the boundary').toBeGreaterThan(0);
+      return max;
+    };
+
+    it('records a bar the moment its close time has passed', async () => {
+      window = { from: 0, to: 300 };
+      const bar = await newestSignalBar();
+
+      // Exactly at the close, with NO later bar in the feed — the state the
+      // provider is in for the first seconds after a bar ends.
+      const out = await runScan({ env, now: (bar + 3600) * 1000 });
+      expect(out.recorded).toBeGreaterThan(0);
+
+      const rows = await recentSignals({ limit: 1000 }, env);
+      expect(rows.some((r) => Number(r.bar_time) === bar), 'the just-closed bar must be recorded').toBe(
+        true,
+      );
+    });
+
+    it('refuses the same bar one second before it closes', async () => {
+      window = { from: 0, to: 300 };
+      const bar = await newestSignalBar();
+
+      await runScan({ env, now: (bar + 3600 - 1) * 1000 });
+      const rows = await recentSignals({ limit: 1000 }, env);
+      expect(rows.some((r) => Number(r.bar_time) === bar), 'a forming bar must never be recorded').toBe(
+        false,
+      );
+    });
+  });
 });

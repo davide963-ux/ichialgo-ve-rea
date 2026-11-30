@@ -587,9 +587,31 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
          * `analyseIchimoku` now goes quiet from a signal until its stop or
          * target, so what arrives here is already non-overlapping.
          */
+        /**
+         * A BAR IS FINISHED WHEN ITS CLOCK SAYS SO, NOT WHEN THE PROVIDER
+         * HAS PRINTED THE NEXT ONE.
+         *
+         * This used to skip any signal whose bar was the newest in the
+         * response — a position test standing in for "still forming". It
+         * cost a full scan interval, every time, and the delay was
+         * invisible because it looked like the cron being slow.
+         *
+         * A 30M bar closing at 14:30:00 is complete at 14:30:00. But the
+         * 14:30 bar does not exist in the feed until a tick prints in it,
+         * so a scan at 14:30:43 still saw the 14:00 bar as "newest" and
+         * refused it — and the signal waited for the NEXT scan. Measured
+         * over a day of live rows, every signal landed 15 minutes after its
+         * bar closed, never sooner, while scans were running every 13.
+         *
+         * Comparing the bar's own close time against the clock removes
+         * that: the just-closed bar is recorded on the first scan after it
+         * closes, and a genuinely forming bar is still refused because its
+         * close time has not arrived.
+         */
+        const nowSeconds = Math.floor(now / 1000);
         for (const s of signals) {
           if (s.barTime < oldest) continue;
-          if (s.barTime >= (newest?.time ?? 0)) continue; // still forming
+          if (s.barTime + barSeconds > nowSeconds) continue; // still forming
           const row = signalRow(s, now);
           if (row) rows.push(row);
         }
