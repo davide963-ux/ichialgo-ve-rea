@@ -558,7 +558,7 @@ describe('one trade per pair', () => {
    * coincidence masquerading as a rule.
    */
   it('risks less on a pullback than on a breakout, pooled across pairs', () => {
-    const stops = { pullback: [] as number[], breakout: [] as number[] };
+    const stops = { pullback: [] as number[], breakout: [] as number[], retest: [] as number[] };
     for (const [csv, symbol] of PAIRS) {
       for (const s of analyseIchimoku(parseCsv(csv), symbol, '1H', ICHIMOKU, 0).signals) {
         stops[s.entryType].push(s.stopPips);
@@ -736,5 +736,89 @@ describe('rule-fidelity switches', () => {
     expect(ICHIMOKU).toMatchObject({ pullbackNeedsCloudColour: false, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
     const explicit = run({ pullbackNeedsCloudColour: false, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
     expect(explicit.signals.map((s) => s.id)).toEqual(run({}).signals.map((s) => s.id));
+  });
+});
+
+/**
+ * Entry C, the Kumo retest — HowToTrade's "Ichimoku Cloud Break – Pullback
+ * Strategy". Each test is one of its conditions, checked from the OUTSIDE
+ * against every retest the detector fires on real bars.
+ */
+describe('Kumo retest', () => {
+  const ON = { ...ICHIMOKU, kumoRetest: true };
+  const fired = PAIRS.map(([csv, symbol]) => {
+    const candles = parseCsv(csv);
+    const ctx = ichimokuContext(candles, symbol, ICHIMOKU.rangePeriod);
+    const index = new Map(candles.map((c, i) => [c.time, i]));
+    const retests = analyseIchimoku(candles, symbol, '1H', ON, 0).signals.filter((s) => s.entryType === 'retest');
+    return { symbol, candles, ctx, index, retests };
+  });
+  const touchAt = (s: { checks: { label: string; detail: string }[] }, i: number) => {
+    const d = s.checks.find((c) => c.label.startsWith('Retest reached'))!.detail;
+    return d.startsWith('on this bar') ? i : i - Number(/^(\d+) bar/.exec(d)![1]);
+  };
+
+  it('is off in live, and fires nothing while off', () => {
+    expect(ICHIMOKU.kumoRetest).toBe(false);
+    for (const [csv, symbol] of PAIRS) {
+      expect(analyseIchimoku(parseCsv(csv), symbol, '1H', ICHIMOKU, 0).signals.some((s) => s.entryType === 'retest')).toBe(false);
+    }
+  });
+
+  it('fires on real bars when on', () => {
+    expect(fired.reduce((n, p) => n + p.retests.length, 0)).toBeGreaterThan(20);
+  });
+
+  it('"pull back to the green Ichimoku Cloud … tests [it] and fails to break it"', () => {
+    for (const { ctx, index, retests } of fired) {
+      for (const s of retests) {
+        const i = index.get(s.barTime)!;
+        const t = touchAt(s, i);
+        const long = s.direction === 'LONG';
+        // price was clear of the cloud on the bar before the touch
+        expect(ctx.at(t - 1)!.side, s.id).toBe(long ? 'above' : 'below');
+        // the touch reached the cloud
+        const ft = ctx.at(t)!;
+        const top = Math.max(ft.senkouA, ft.senkouB);
+        const bottom = Math.min(ft.senkouA, ft.senkouB);
+        expect(long ? ft.bar.low <= top : ft.bar.high >= bottom, s.id).toBe(true);
+        // and nothing from the touch to the signal broke the far edge
+        for (let j = t; j <= i; j++) {
+          const f = ctx.at(j)!;
+          const far = long ? Math.min(f.senkouA, f.senkouB) : Math.max(f.senkouA, f.senkouB);
+          expect(long ? f.bar.low > far : f.bar.high < far, `${s.id} broke the far edge at ${j}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('closes back out of a cloud of its own colour, on its own candle, with Chikou clear', () => {
+    for (const { ctx, index, retests } of fired) {
+      for (const s of retests) {
+        const f = ctx.at(index.get(s.barTime)!)!;
+        const long = s.direction === 'LONG';
+        expect(f.side).toBe(long ? 'above' : 'below');
+        expect(long ? f.bar.close > f.bar.open : f.bar.close < f.bar.open).toBe(true);
+        expect(long ? f.senkouA > f.senkouB : f.senkouA < f.senkouB).toBe(true);
+        expect(long ? f.bar.close > f.back!.close : f.bar.close < f.back!.close).toBe(true);
+      }
+    }
+  });
+
+  it('"a tight stop-loss": just beyond the deepest point of the retest', () => {
+    for (const { ctx, index, retests } of fired) {
+      for (const s of retests) {
+        const i = index.get(s.barTime)!;
+        const long = s.direction === 'LONG';
+        let extreme = long ? Infinity : -Infinity;
+        for (let j = touchAt(s, i); j <= i; j++) {
+          const b = ctx.at(j)!.bar;
+          extreme = long ? Math.min(extreme, b.low) : Math.max(extreme, b.high);
+        }
+        const buffer = ctx.at(i)!.range * ICHIMOKU.stopBuffer;
+        expect(s.stopLevel).toBeCloseTo(extreme, 10);
+        expect(s.stop).toBeCloseTo(long ? extreme - buffer : extreme + buffer, 10);
+      }
+    }
   });
 });

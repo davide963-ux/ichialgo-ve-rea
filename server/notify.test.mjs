@@ -67,6 +67,7 @@ describe('formatSignal', () => {
     expect(formatSignal(signalRow({ direction: 'short', entry_type: 'breakout' }))).toContain(
       '🔴 EUR/USD SHORT · KUMO BREAK',
     );
+    expect(formatSignal(signalRow({ entry_type: 'retest' }))).toContain('🟢 EUR/USD LONG · KUMO RETEST');
   });
 
   it('carries every level needed to place the trade', () => {

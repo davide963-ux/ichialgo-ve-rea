@@ -157,10 +157,26 @@ function pullbackSetupHolds(f: BarFacts, long: boolean, config: IchimokuConfig =
  * The buffer is ours: a stop exactly on the line is taken out by the wick
  * that retests it.
  */
-function stopFor(f: BarFacts, entry: EntryType, long: boolean, config: IchimokuConfig): { stop: number; level: number } {
+function stopFor(
+  f: BarFacts,
+  entry: EntryType,
+  long: boolean,
+  config: IchimokuConfig,
+  /** Retest only: the deepest point the retest reached inside the cloud. */
+  extreme?: number,
+): { stop: number; level: number } {
   const buffer = f.range * config.stopBuffer;
+  // A retest is a bet that the cloud held, and HowToTrade asks for a "tight
+  // stop-loss": so the stop sits just past the retest's own extreme, which is
+  // by construction inside the cloud and short of its far edge.
   const level =
-    entry === 'pullback' ? f.kijun : long ? Math.min(f.senkouA, f.senkouB) : Math.max(f.senkouA, f.senkouB);
+    entry === 'retest' && extreme !== undefined
+      ? extreme
+      : entry === 'pullback'
+        ? f.kijun
+        : long
+          ? Math.min(f.senkouA, f.senkouB)
+          : Math.max(f.senkouA, f.senkouB);
   return { stop: long ? level - buffer : level + buffer, level };
 }
 
@@ -203,7 +219,10 @@ interface Pending {
   kind: EntryType;
   direction: Direction;
   at: number;
-  /** For a breakout: the close that crossed. For a pullback: the extreme reached. */
+  /**
+   * For a breakout: the close that crossed. For a pullback: the extreme
+   * reached. For a retest: the deepest low (high, for a short) since it armed.
+   */
   price: number;
   line?: 'tenkan' | 'kijun';
   cloudPips?: number;
@@ -308,9 +327,15 @@ export function analyseIchimoku(
    * version made `position` read as `never` further down — a good sign that
    * the side effect was in the wrong place.)
    */
-  const emit = (f: BarFacts, kind: EntryType, direction: Direction, checks: SignalCheck[]): OpenPosition | null => {
+  const emit = (
+    f: BarFacts,
+    kind: EntryType,
+    direction: Direction,
+    checks: SignalCheck[],
+    extreme?: number,
+  ): OpenPosition | null => {
     const long = direction === 'LONG';
-    const { stop, level: stopLevel } = stopFor(f, kind, long, config);
+    const { stop, level: stopLevel } = stopFor(f, kind, long, config, extreme);
     const entry = f.bar.close;
     const risk = Math.abs(entry - stop);
     if (risk <= 0) return null;
@@ -440,7 +465,11 @@ export function analyseIchimoku(
     // A break is a TRANSITION. Price that has been above the cloud for fifty
     // bars has not "broken above" it, and testing the state instead would
     // fire continuously through every trend.
-    if (prevSide !== null && f.side !== prevSide && clear) {
+    const before = prevSide;
+    // A close back out of the cloud while a retest in the same direction is
+    // waiting is that retest's confirmation, not a fresh break.
+    const retestWaiting = pending?.kind === 'retest' && pending.direction === (long ? 'LONG' : 'SHORT');
+    if (prevSide !== null && f.side !== prevSide && clear && !retestWaiting) {
       pending = {
         kind: 'breakout',
         direction: long ? 'LONG' : 'SHORT',
@@ -456,10 +485,106 @@ export function analyseIchimoku(
     if (pending) {
       const wantLong = pending.direction === 'LONG';
       const stillClear = wantLong ? long : short;
-      const limit = pending.kind === 'breakout' ? config.twistWithinBars : config.confirmWithinBars;
-      if (!stillClear || i - pending.at > limit) pending = null;
+      const limit =
+        pending.kind === 'breakout'
+          ? config.twistWithinBars
+          : pending.kind === 'retest'
+            ? config.retestWithinBars
+            : config.confirmWithinBars;
+      if (pending.kind === 'retest') {
+        // A retest is ALLOWED to close inside the cloud — that is what a test
+        // of it looks like. What ends it is breaking the far edge, wick
+        // included ("fails to break it"), or running out of time.
+        const bottom = Math.min(f.senkouA, f.senkouB);
+        const top = Math.max(f.senkouA, f.senkouB);
+        if ((wantLong ? f.bar.low <= bottom : f.bar.high >= top) || i - pending.at > limit) pending = null;
+        else pending.price = wantLong ? Math.min(pending.price, f.bar.low) : Math.max(pending.price, f.bar.high);
+      } else if (!stillClear || i - pending.at > limit) pending = null;
       else if (pending.kind === 'pullback' && !pullbackSetupHolds(f, wantLong, config)) pending = null;
       else if (pending.kind === 'breakout' && twisted(f, wantLong) === false) pending.sawAgainst = true;
+    }
+
+    // ── entry C: the Kumo retest arms on a touch of the cloud ─────────────
+    // Price was clear of the cloud on the previous bar, and this bar reached
+    // into it without breaking the far edge. Never over a breakout still
+    // waiting for its twist; it does replace a pullback, because a dip that
+    // reached the cloud went past Kijun and Tenkan on the way.
+    if (config.kumoRetest && pending?.kind !== 'breakout' && pending?.kind !== 'retest' && (before === 'above' || before === 'below')) {
+      const wantLong = before === 'above';
+      const top = Math.max(f.senkouA, f.senkouB);
+      const bottom = Math.min(f.senkouA, f.senkouB);
+      const touched = wantLong ? f.bar.low <= top && f.bar.low > bottom : f.bar.high >= bottom && f.bar.high < top;
+      const colour = wantLong ? f.senkouA > f.senkouB : f.senkouA < f.senkouB;
+      if (touched && colour) {
+        pending = {
+          kind: 'retest',
+          direction: wantLong ? 'LONG' : 'SHORT',
+          at: i,
+          price: wantLong ? f.bar.low : f.bar.high,
+          cloudPips: f.cloudPips,
+        };
+      }
+    }
+
+    // ── entry C completes on a close back out, on the trade's candle ─────
+    // May be the touch bar itself: a candle that dips into the cloud and
+    // closes back above it is the "bounce" in HowToTrade's example.
+    if (pending?.kind === 'retest' && (pending.direction === 'LONG' ? long : short)) {
+      const rLong = pending.direction === 'LONG';
+      const candleAgrees = rLong ? bullishCandle(f.bar) : bearishCandle(f.bar);
+      const colour = rLong ? f.senkouA > f.senkouB : f.senkouA < f.senkouB;
+      const rChikou = chikouClear(f, rLong);
+      const chikouOk = !config.chikouFiltersRetest || rChikou === true;
+      if (candleAgrees && colour && chikouOk) {
+        const bars = i - pending.at;
+        const opened = emit(
+          f,
+          'retest',
+          pending.direction,
+          [
+            {
+              label: `Price was ${rLong ? 'above' : 'below'} the Cloud before the retest`,
+              pass: true,
+              detail: `the bar before the touch closed ${rLong ? 'above' : 'below'} the Kumo`,
+              required: true,
+            },
+            {
+              label: `Retest reached the Cloud and held its far edge`,
+              pass: true,
+              detail: `${bars === 0 ? 'on this bar' : `${bars} bar${bars === 1 ? '' : 's'} ago`}, ${rLong ? 'deepest low' : 'highest high'} ${px(pending.price)}, far edge ${px(rLong ? Math.min(f.senkouA, f.senkouB) : Math.max(f.senkouA, f.senkouB))}`,
+              required: true,
+            },
+            {
+              label: `Closed back ${rLong ? 'above' : 'below'} the Cloud with a ${rLong ? 'bullish' : 'bearish'} candle`,
+              pass: true,
+              detail: `open ${px(f.bar.open)} -> close ${px(f.bar.close)}`,
+              required: true,
+            },
+            {
+              label: `Cloud is ${rLong ? 'green' : 'red'}`,
+              pass: true,
+              detail: `Span A ${px(f.senkouA)} ${rLong ? '>' : '<'} Span B ${px(f.senkouB)}`,
+              required: true,
+            },
+            {
+              label: 'Chikou clear of its prior 26-period price',
+              pass: rChikou,
+              detail:
+                rChikou === null
+                  ? 'fewer than 26 bars behind this one'
+                  : `close ${px(f.bar.close)} vs ${px(f.back?.close)} 26 bars back`,
+              required: config.chikouFiltersRetest,
+            },
+          ],
+          pending.price,
+        );
+        if (opened) {
+          position = opened;
+          pending = null;
+          if (last) level = levelAt(f, symbol, timeframe, detectedAt, clear, long, null, position);
+          continue;
+        }
+      }
     }
 
     if (last) level = levelAt(f, symbol, timeframe, detectedAt, clear, long, pending, position);
@@ -524,7 +649,7 @@ export function analyseIchimoku(
       // trade's candle is a complete setup on its own when pullbackSameBar
       // is on. It never overrides a breakout still waiting for its twist.
       const touchNow = pullbackLine(f.bar, f.tenkan, f.kijun, long, maxDip);
-      if (config.pullbackSameBar && touchNow && pending?.kind !== 'breakout' && !(pending?.kind === 'pullback' && pending.direction === direction)) {
+      if (config.pullbackSameBar && touchNow && pending?.kind !== 'breakout' && pending?.kind !== 'retest' && !(pending?.kind === 'pullback' && pending.direction === direction)) {
         pending = { kind: 'pullback', direction, at: i, price: long ? f.bar.low : f.bar.high, line: touchNow, sameBar: true };
       }
       if (pending?.kind === 'pullback' && pending.direction === direction && (i > pending.at || pending.sameBar === true)) {
@@ -583,7 +708,7 @@ export function analyseIchimoku(
       // A touch arms (or re-arms) the pullback — but never over a breakout
       // that is still waiting for its twist, which is the bigger event.
       const line = touchNow;
-      if (line && pending?.kind !== 'breakout') {
+      if (line && pending?.kind !== 'breakout' && pending?.kind !== 'retest') {
         pending = { kind: 'pullback', direction, at: i, price: long ? f.bar.low : f.bar.high, line };
       }
     }

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { STOP_LEVEL } from '../config/entryLabels';
 import { ICHIMOKU } from '../config/ichimokuStrategy';
 import { formatMoney, formatNumber, formatPrice } from '../lib/format';
 import { calculatorLink, type IchimokuSignal, type TradePlan } from '../services/strategy';
@@ -32,7 +33,7 @@ export function TradePlanCard({ signal, plan }: { signal: IchimokuSignal; plan: 
       <div className="plan-head">
         <span className={`tag ${long ? 'pos' : 'neg'}`}>{plan.direction}</span>
         <span className="panel-sub">
-          Stop beyond {signal.entryType === 'pullback' ? 'Kijun-sen' : 'the far cloud edge'} (
+          Stop beyond {STOP_LEVEL[signal.entryType]} (
           {formatPrice(signal.symbol, signal.stopLevel)}) plus {formatNumber(ICHIMOKU.stopBuffer, 2)} × the 26-bar
           range = {formatNumber(plan.stopPips, 1)} pips · target {formatNumber(plan.riskReward, 1)}× the risk ·
           risking {formatNumber(riskPct, 2)}% of {formatMoney(balance)}
@@ -48,7 +49,7 @@ export function TradePlanCard({ signal, plan }: { signal: IchimokuSignal; plan: 
           <dd className="num">{formatPrice(signal.symbol, plan.entry)}</dd>
         </div>
         <div>
-          <dt>{signal.entryType === 'pullback' ? 'Kijun-sen (the level)' : 'Far cloud edge (the level)'}</dt>
+          <dt>{STOP_LEVEL[signal.entryType].replace(/^the /, '').replace(/^./, (c) => c.toUpperCase())} (the level)</dt>
           <dd className="num muted">
             {formatPrice(signal.symbol, signal.stopLevel)}{' '}
             <span className="muted">· the stop sits just beyond it</span>

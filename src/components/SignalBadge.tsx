@@ -1,31 +1,22 @@
-import type { EntryType, IchimokuSignal } from '../services/strategy';
+import { ENTRY_TAG as EVENT, ENTRY_WHAT as WHAT, STOP_LEVEL } from '../config/entryLabels';
+import type { IchimokuSignal } from '../services/strategy';
 
 /**
  * Compact signal chip for the scanner row and the signal table.
  *
  *   ▲ / ▼    the TRADE's direction, which is the cloud's
  *
- * The label names which of the system's two entries fired. A trend starting
+ * The label names which of the system's entries fired. A trend starting
  * and a trend resuming are different events and must not read the same —
  * they also take different stops, so conflating them on the row would hide
  * the reason one trade risks four times what another does.
  */
-const EVENT: Record<EntryType, string> = {
-  breakout: 'KUMO BREAK',
-  pullback: 'PULLBACK',
-};
-
-const WHAT: Record<EntryType, string> = {
-  breakout: 'price left the Kumo and the cloud ahead turned with it — a trend change after consolidation',
-  pullback: 'price clear of the Kumo came back to the lines and closed back through Kijun — a trend resuming',
-};
-
 export function SignalBadge({ signal, compact = false }: { signal: IchimokuSignal; compact?: boolean }) {
   const long = signal.direction === 'LONG';
   const tone = long ? ' pos' : ' neg';
   const title =
     `${signal.direction} on the ${signal.timeframe} chart: ${WHAT[signal.entryType]}. ` +
-    `Stop beyond ${signal.entryType === 'pullback' ? 'Kijun-sen' : 'the far cloud edge'}, ` +
+    `Stop beyond ${STOP_LEVEL[signal.entryType]}, ` +
     `${signal.stopPips.toFixed(1)} pips away.`;
 
   return (
