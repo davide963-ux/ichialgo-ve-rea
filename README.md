@@ -644,8 +644,8 @@ average by 0.2 pips: it decides very little, which is itself worth knowing.
 
 Re-read against both sources — OANDA's guide and HowToTrade's *Ichimoku Cloud
 Trading Strategy* PDF — the detector follows the rules closely, with four
-gaps. Each is now a config switch. **Live runs with A (`pullbackNeedsCloudColour`)
-and D (`pullbackSameBar`) on**, and B and C off. Tests in
+gaps. Each is now a config switch. **Live runs with only D (`pullbackSameBar`)
+on**; A, B and C are off. Tests in
 `ichimokuSystem.test.ts` prove on real bars both that the detector breaks the
 sentence with the switch off and that the switch stops it. They also pin the
 live combination.
@@ -665,9 +665,9 @@ Measured on the five 1H fixtures at 1 pip of cost:
 | cloud colour | 1049 | −0.12 | −1.65 … +1.40 | −0.11 | −0.13 | pull +1.71 / −2.03 |
 | dip ≤ 0.15 × range | 1159 | +0.05 | −1.46 … +1.55 | +0.11 | −0.03 | pull +1.63 / −1.44 |
 | twist must cross | 680 | −0.08 | −2.12 … +1.96 | −0.51 | **+0.87** | brk −0.37 / +2.10 |
-| same-bar pullback | 1204 | **+0.58** | −0.89 … +2.06 | **+0.99** | −0.02 | pull +2.11 / −0.15 |
+| **same-bar pullback (live)** | **1204** | **+0.58** | **−0.89 … +2.06** | **+0.99** | **−0.02** | pull +2.11 / −0.15 · all trades +1.13 / +0.03 (was +0.63 / −0.36) |
 | strict OANDA (colour + dip + cross) | 561 | +0.15 | −2.12 … +2.42 | −0.28 | +0.87 | — |
-| **A + D (live)** | **1061** | **−0.30** | **−1.83 … +1.23** | **+0.10** | **−0.75** | all trades +0.37 / −0.97 (was +0.63 / −0.36) |
+| A + D | 1061 | −0.30 | −1.83 … +1.23 | +0.10 | −0.75 | all trades +0.37 / −0.97 |
 
 **Following the rules more literally does not create an edge.** Every interval
 spans zero. Two results are worth watching: `pullbackSameBar` improves the
@@ -675,13 +675,13 @@ pullback in **both** halves of the data, and `twistMustCross` improves the
 breakout in both halves but costs the pullback, because a breakout that waits
 longer for a real cross blocks pullbacks while it waits.
 
-**The live pair, A + D, measures worse than either switch alone** and worse
-than the old default in both halves. It drops breakouts from −0.03 to −0.75
-although neither switch touches the breakout rule: with one trade per pair,
-changing which pullbacks fire changes when each pair is free, and so which
-breakouts it takes. It is inside the noise like everything else here, and it
-runs live because A is a stated rule. The figures in **What it says, at 1 pip
-of cost** below are for the old default (both switches off).
+**Why D alone, and not A + D.** A + D measured worse than either switch alone
+and worse than the old default in both halves. It dropped breakouts from
+−0.03 to −0.75 although neither switch touches the breakout rule: with one
+trade per pair, changing which pullbacks fire changes when each pair is free,
+and so which breakouts it takes. D alone beats the old default in both halves.
+It is still inside the noise. The figures in **What it says, at 1 pip of
+cost** below are for the old default (all switches off).
 
 Not done, and noted: HowToTrade's **Kumo retest** entry (break, pull back
 *to the cloud*, hold, enter) has no equivalent here: a dip into the cloud

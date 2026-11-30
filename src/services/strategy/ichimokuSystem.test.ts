@@ -225,15 +225,16 @@ for (const [csv, symbol] of PAIRS) {
 
       /**
        * "Pullback touches or dips slightly below Tenkan-sen or Kijun-sen."
-       * The touch is on an EARLIER bar than the confirming close — the shape
-       * of the setup, and the article's USD/JPY example has hours between.
+       * The touch is usually on an earlier bar than the confirming close —
+       * the article's USD/JPY example has hours between — and with
+       * `pullbackSameBar` on it may be the confirming bar itself.
        */
       it('has a real pullback to a line behind every signal', () => {
         for (const s of pullbacks) {
           const i = index.get(s.barTime)!;
           const long = s.direction === 'LONG';
           let touched = false;
-          for (let j = i - 1; j >= Math.max(1, i - ICHIMOKU.confirmWithinBars); j--) {
+          for (let j = ICHIMOKU.pullbackSameBar ? i : i - 1; j >= Math.max(1, i - ICHIMOKU.confirmWithinBars); j--) {
             const f = ctx.at(j);
             if (!f) continue;
             const line = f.tenkan === null ? f.kijun : long ? Math.max(f.tenkan, f.kijun) : Math.min(f.tenkan, f.kijun);
@@ -391,8 +392,8 @@ describe('the waiting windows', () => {
    * different one later; admit one and it blocks whatever came next.
    *
    * So tightening either window both adds and removes — on these bars,
-   * confirm=0 (same-bar pullbacks only) adds 4 and loses 8, twist=3 adds 12
-   * and loses 9. confirm=1 no longer bites: with same-bar confirmation on, a
+   * confirm=0 (same-bar pullbacks only) adds 10 and loses 18, twist=3 adds
+   * 11 and loses 13. confirm=1 no longer bites: with same-bar confirmation on, a
    * pullback that would confirm one bar later is rarely the one that counts. Asserting a
    * direction would be asserting something untrue, and the useful property
    * is the one below: the result still depends on the rule rather than on a
@@ -677,7 +678,6 @@ describe('rule-fidelity switches', () => {
     const wrongColour = (s: { direction: string; senkouA: number; senkouB: number }) =>
       s.direction === 'LONG' ? !(s.senkouA > s.senkouB) : !(s.senkouA < s.senkouB);
     const pulls = (over: Partial<typeof ICHIMOKU>) => run(over).signals.filter((s) => s.entryType === 'pullback');
-    expect(ICHIMOKU.pullbackNeedsCloudColour, 'live runs with the rule on').toBe(true);
     expect(pulls({ pullbackNeedsCloudColour: false }).some(wrongColour), 'without it, pullbacks over the wrong-coloured cloud').toBe(true);
     const strict = pulls({ pullbackNeedsCloudColour: true });
     expect(strict.length).toBeGreaterThan(0);
@@ -732,9 +732,9 @@ describe('rule-fidelity switches', () => {
     }
   });
 
-  it('live has A (cloud colour) and D (same bar) on, B and C off', () => {
-    expect(ICHIMOKU).toMatchObject({ pullbackNeedsCloudColour: true, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
-    const explicit = run({ pullbackNeedsCloudColour: true, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
+  it('live has only D (same bar) on', () => {
+    expect(ICHIMOKU).toMatchObject({ pullbackNeedsCloudColour: false, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
+    const explicit = run({ pullbackNeedsCloudColour: false, pullbackSameBar: true, maxDipBeyondLine: null, twistMustCross: false });
     expect(explicit.signals.map((s) => s.id)).toEqual(run({}).signals.map((s) => s.id));
   });
 });

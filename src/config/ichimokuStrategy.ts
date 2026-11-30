@@ -202,7 +202,7 @@ export const ICHIMOKU: IchimokuConfig = {
   twistWithinBars: 52,
   confirmWithinBars: 26,
   chikouFiltersPullback: true,
-  pullbackNeedsCloudColour: true,
+  pullbackNeedsCloudColour: false,
   maxDipBeyondLine: null,
   twistMustCross: false,
   pullbackSameBar: true,
