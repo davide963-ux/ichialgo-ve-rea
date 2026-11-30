@@ -18,12 +18,14 @@
 #
 # WHAT THIS SCHEDULE ACTUALLY DELIVERS
 # ────────────────────────────────────
-# Not every 15 minutes. GitHub queues scheduled runs at low priority and drops
-# them under load, and a */15 schedule on a public repository is throttled
-# hard. Measured over the first 81 hours of real scheduling here: 12 runs, one
+# Not every 5 minutes. GitHub queues scheduled runs at low priority and drops
+# them under load, and a short schedule on a public repository is throttled
+# hard — the rate below is what a */15 schedule actually delivered, and */5
+# does not improve it. Measured over the first 81 hours of real scheduling here: 12 runs, one
 # every 7.4 hours on average, the widest gap 9.4 hours.
 #
-# The cron is left at */15 because the extra firings are free whenever GitHub
+# The cron is set to */5 to match the external trigger's cadence rather than
+# because GitHub will honour it; the extra firings are free whenever GitHub
 # does deliver them. What keeps the gaps from losing a signal is the SCANNER,
 # not the schedule: every run reconsiders the last SCAN_LOOKBACK_BARS closed
 # bars — 48 by default, 24 hours on 30M, sized past the worst observed gap —
@@ -52,12 +54,12 @@ name: scan
 
 on:
   schedule:
-    # Every 15 minutes, Monday to Friday. Forex is shut at the weekend, so
+    # Every 5 minutes, Monday to Friday. Forex is shut at the weekend, so
     # Saturday is skipped entirely and Sunday only from the 22:00 UTC open.
     # Friday evening after the close is left in: the scanner simply finds no
     # newly closed bar, which costs one request and writes nothing.
-    - cron: '*/15 * * * 1-5'
-    - cron: '*/15 22-23 * * 0'
+    - cron: '*/5 * * * 1-5'
+    - cron: '*/5 22-23 * * 0'
   # So it can be run by hand from the Actions tab — the quickest way to check
   # the deployment and the database after changing either.
   workflow_dispatch:

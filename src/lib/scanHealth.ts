@@ -64,13 +64,15 @@ export interface ScanHealth {
 /**
  * How long a gap is tolerated before the indicator complains.
  *
- * `late` at 45 minutes: the strategy runs on 30-minute bars and the intended
- * cadence is a 15-minute external cron, so 45 minutes is one missed firing
- * plus slack — the shortest gap that cannot be a single hiccup.
+ * `late` at 20 minutes: the intended cadence is a 5-minute external cron, so
+ * this is three missed firings plus slack — the shortest gap that cannot be
+ * a single hiccup. It was 45 minutes when the cron fired every 15; left
+ * there it would have been nine missed firings, which is long enough to
+ * miss most of a trade.
  *
- * `stale` at 3 hours: comfortably longer than any plausible transient, and
- * shorter than the 7.4-hour average the GitHub Actions schedule delivers on
- * its own. That second property is deliberate. With Actions as the only
+ * `stale` at 3 hours, unchanged: comfortably longer than any plausible
+ * transient, and shorter than the 7.4-hour average the GitHub Actions
+ * schedule delivers on its own. That second property is deliberate. With Actions as the only
  * trigger this indicator spends most of its time amber, which is not a
  * miscalibration — it is the measurement that motivated adding a second
  * trigger, finally on screen instead of buried in a workflow comment.
@@ -80,7 +82,7 @@ export interface ScanHealth {
  * a timeout or an out-of-memory, which no amount of waiting will resolve.
  */
 export const SCAN_THRESHOLDS = {
-  lateSeconds: 45 * 60,
+  lateSeconds: 20 * 60,
   staleSeconds: 3 * 60 * 60,
   unfinishedSeconds: 15 * 60,
 } as const;

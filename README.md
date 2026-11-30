@@ -1294,8 +1294,8 @@ So there are two triggers, and one indicator.
 
 ```mermaid
 flowchart TD
-    A["GitHub Actions · */15<br/>delivers every ~7.4 h"] -->|"OIDC token"| C["POST /api/scan"]
-    B["External cron · */15<br/>delivers on time"] -->|"SCANNER_TOKEN"| C
+    A["GitHub Actions · */5<br/>delivers every ~7.4 h"] -->|"OIDC token"| C["POST /api/scan"]
+    B["External cron · */5<br/>delivers on time"] -->|"SCANNER_TOKEN"| C
     C --> D["authoriseScan()<br/>→ 'oidc' | 'token'"]
     D --> E["runScan({ source })"]
     E --> F[("scanner_runs<br/>started_at, ok, source")]
@@ -1318,7 +1318,7 @@ will do (cron-job.org, Upstash QStash, an always-on box with crontab):
 | Method | `POST` |
 | URL | `https://www.ichialgo.world/api/scan` |
 | Header | `Authorization: Bearer <SCANNER_TOKEN>` |
-| Schedule | every 15 minutes |
+| Schedule | every 5 minutes |
 
 Point it at **`www.`**, not the apex. `ichialgo.world` is a 308 redirect, and
 curl drops the `Authorization` header when a redirect crosses hosts — so the
@@ -1338,8 +1338,8 @@ migration 0001; nothing read it back until the header card did.
 
 | Verdict | When | Shown as |
 | --- | --- | --- |
-| `fresh` | last run < 45 min ago | green |
-| `late` | 45 min – 3 h | amber, "overdue" |
+| `fresh` | last run < 20 min ago | green |
+| `late` | 20 min – 3 h | amber, "overdue" |
 | `stale` | > 3 h | amber, "the trigger has stopped" |
 | `failing` | last run errored, or started > 15 min ago and never finished | amber, with the error count |
 | `closed` | outside Sun 22:00 – Fri 22:00 UTC | grey, no warning |
@@ -1349,7 +1349,7 @@ migration 0001; nothing read it back until the header card did.
 Three of those rows are the careful ones:
 
 - **`failing` outranks `stale`, and outranks the market being shut.** A
-  trigger that fires every 15 minutes into a scan that errors every time is a
+  trigger that fires every 5 minutes into a scan that errors every time is a
   different repair from a trigger that has stopped. Reporting the gap would
   send you to look at the cron, which is the part that works. And a scan that
   broke on Friday is still broken on Saturday.
