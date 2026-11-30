@@ -304,13 +304,27 @@ export function backtest(
   let unusableTicket = 0;
 
   /**
-   * `banked` accumulates the pips already taken off at targets, weighted by
-   * the slice each one closed. A scaled-out trade has no single exit price,
-   * so the result is built up fill by fill rather than computed once at the
-   * end from one number.
+   * `furthest` is the price of the furthest level the trade reached: the
+   * last target it banked, or — if it banked none — the stop or break-even
+   * it closed at. The trade is credited with the distance from entry to
+   * THAT, and with nothing else.
+   *
+   * WHY NOT WEIGHTED BY THE SLICE EACH FILL CLOSED
+   * ──────────────────────────────────────────────
+   * It used to be. A EUR/USD short whose first target sat 22 pips away was
+   * credited 7.3 when that target banked, because a third of the position
+   * had closed. That is the portfolio arithmetic, and it is the wrong
+   * answer to the question anyone actually asks of a signal: the market
+   * moved 22 pips in its favour and reached the level, so the trade made
+   * 22. A trade that reaches TP3 made the distance to TP3 — 66 pips on
+   * that ticket — not 132 and not 44.
+   *
+   * Scaling out itself is unchanged: targets still bank a third at a time,
+   * the break-even move still arms, and the OUTCOME is still the furthest
+   * target reached. Only what the trade is credited with changed.
    */
   let open:
-    | (BacktestTrade & { entryIndex: number; rules: ExitRules; state: ExitState; banked: number })
+    | (BacktestTrade & { entryIndex: number; rules: ExitRules; state: ExitState; furthest: number | null })
     | null = null;
   let next = 0; // index into `eligible`
 
@@ -326,11 +340,15 @@ export function backtest(
       open.state = state;
 
       for (const fill of fills) {
-        // Each slice pays its own share of the spread, because each one is
-        // its own round trip out of the market.
-        const slice = pipsOf(symbol, open.direction, open.entry, open.rules.stop, fill.price, cost);
-        if (slice !== null) open.banked += slice * fill.fraction;
-        if (fill.at.startsWith('tp')) open.targetsHit++;
+        if (fill.at.startsWith('tp')) {
+          open.targetsHit++;
+          open.furthest = fill.price;
+        } else if (open.targetsHit === 0) {
+          // No target was ever reached, so the stop (or break-even) IS the
+          // furthest this trade got. Once a target has banked, a later stop
+          // on the remainder does not walk the credit back.
+          open.furthest = fill.price;
+        }
         open.exitPrice = fill.price;
       }
 
@@ -351,7 +369,12 @@ export function backtest(
       }
 
       if (done) {
-        open.pips = open.banked;
+        // One position, one round trip, one spread — charged once here
+        // rather than shared across the fills.
+        open.pips =
+          open.furthest === null
+            ? null
+            : pipsOf(symbol, open.direction, open.entry, open.rules.stop, open.furthest, cost);
         trades.push(open);
         open = null;
       }
@@ -400,7 +423,7 @@ export function backtest(
           open = {
             rules,
             state: openExit(rules),
-            banked: 0,
+            furthest: null,
             targetsHit: 0,
             id: signal.id,
             symbol,

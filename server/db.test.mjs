@@ -404,6 +404,87 @@ run('db.mjs against PostgreSQL', () => {
     });
   });
 
+  /**
+   * 0011 re-credits scaled-out trades with the distance they reached.
+   * Asserted against the real migration file, because a data migration that
+   * silently does nothing looks exactly like one that worked.
+   */
+  describe('0011 re-credits banked trades at the target distance', () => {
+    /**
+     * A fresh name per call. `migrate` records what it has applied and
+     * skips it next time — which is the point of schema_migrations, and
+     * would make every test after the first one assert against a migration
+     * that never ran. The first version of these tests did exactly that.
+     */
+    let n = 0;
+    const migration = () =>
+      migrate(
+        [
+          {
+            name: `0011_rerun_for_test_${++n}.sql`,
+            text: readFileSync(join(migrationsDir, '0011_pips_to_target_distance.sql'), 'utf8'),
+          },
+        ],
+        env,
+      );
+
+    it('recomputes a long that banked two of three targets', async () => {
+      await recordSignals([row()], env);
+      // row(): entry 1.1, targets [1.102, 1.104, 1.106]. TP2 is 40 pips.
+      await closeTrade(
+        { id: row().id, result: 'tp2', exitPrice: 1.104, exitAt: 1_700_007_200, barsHeld: 2, resultPips: 18.67, targetsHit: 2 },
+        env,
+      );
+      await migration();
+      expect(Number((await recentSignals({}, env))[0].result_pips)).toBeCloseTo(40, 4);
+    });
+
+    it('recomputes a short in the right direction', async () => {
+      await recordSignals([row({ direction: 'SHORT', entry: 1.1, targets: [1.098, 1.096, 1.094] })], env);
+      await closeTrade(
+        { id: row().id, result: 'tp1', exitPrice: 1.098, exitAt: 1_700_007_200, barsHeld: 2, resultPips: 6.7, targetsHit: 1 },
+        env,
+      );
+      await migration();
+      expect(Number((await recentSignals({}, env))[0].result_pips)).toBeCloseTo(20, 4);
+    });
+
+    it('uses yen pip size on a yen cross', async () => {
+      await recordSignals(
+        [row({ symbol: 'USD/JPY', entry: 155.0, targets: [155.2, 155.4, 155.6], stop_loss: 154.8 })],
+        env,
+      );
+      await closeTrade(
+        { id: row().id, result: 'tp1', exitPrice: 155.2, exitAt: 1_700_007_200, barsHeld: 2, resultPips: 6.7, targetsHit: 1 },
+        env,
+      );
+      await migration();
+      expect(Number((await recentSignals({}, env))[0].result_pips)).toBeCloseTo(20, 4);
+    });
+
+    it('leaves a stop-out alone, because it was never weighted wrongly', async () => {
+      // Nothing banked means the stop closed the whole remaining position —
+      // a fraction of one — so the old figure is already the full distance.
+      await recordSignals([row()], env);
+      await closeTrade(
+        { id: row().id, result: 'sl', exitPrice: 1.099, exitAt: 1_700_007_200, barsHeld: 2, resultPips: -10, targetsHit: 0 },
+        env,
+      );
+      await migration();
+      expect(Number((await recentSignals({}, env))[0].result_pips)).toBeCloseTo(-10, 6);
+    });
+
+    it('clears banked_pips on open rows so the next scan refills them', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 6.7 }, env);
+      await migration();
+      const [open] = await openTrades(env);
+      expect(open.banked_pips).toBeNull();
+      // The progress itself is kept: the trade has still reached that target.
+      expect(Number(open.targets_hit)).toBe(1);
+    });
+  });
+
   describe('a running trade that has banked a target counts as a win', () => {
     /**
      * Once a target fills, the exit rule records the trade as tp<n>

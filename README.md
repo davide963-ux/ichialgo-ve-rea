@@ -497,13 +497,52 @@ thirds stopping later does not undo it. The history records how FAR a trade
 got (`tp1`, `tp2`, `tp3`) rather than a bare win or loss, because none of
 those three words describes "banked a third, stopped the rest".
 
-What it does, against the same rules with a single target:
+> ### ⚠ The pip convention changed, and every average below moved with it
+>
+> A trade is now credited with **the distance from its entry to the furthest
+> level it reached** — a ticket whose TP3 sits 66 pips out makes 66 pips when
+> it gets there. It used to be credited with the position-weighted figure:
+> each fill's distance times the third it closed, so that same trade made 44,
+> and a trade that banked only TP1 made about 8 rather than 22.
+>
+> **This inflates every average, and it does not mean the rule got better.**
+> Winners are credited roughly three times more; losers are credited exactly
+> the same, because a stop with nothing banked always closed the whole
+> position. Expectancy therefore rises mechanically:
+>
+> | Same trade | weighted | target-distance |
+> |---|---|---|
+> | TP1, remainder stopped at break-even | +8.00 | **+22.00** |
+> | TP2, remainder stopped at break-even | +22.33 | **+44.00** |
+> | TP3, all three banked | +44.00 | **+66.00** |
+> | SL, nothing banked | −22.00 | −22.00 |
+>
+> So read the averages below as *what a signal channel would report*, not as
+> what one position returns. Win rates, trade counts and the TP/BE/SL splits
+> are unaffected — the exit rule itself did not change, only what each
+> outcome is credited with.
+
+What it does, against the same rules with a single target. **Re-measured
+under the new convention**; win rates and splits are directly comparable to
+the old table, the averages are not:
 
 | Exit rule | Trades | Win | TP3 | TP2 | TP1 | BE | SL | Average |
 |---|---|---|---|---|---|---|---|---|
-| single 3R target | 1200 | 9.3% | — | — | 9.3% | 64.8% | 25.9% | +0.10 pips |
-| single 2R target | 1399 | 14.4% | — | — | 14.4% | 59.4% | 26.2% | −0.03 pips |
-| **1R/2R/3R, thirds (live)** | **1194** | **27.8%** | **9.7%** | **4.5%** | **13.6%** | **47.2%** | **25.0%** | **+0.13 pips** |
+| single 3R target | 1214 | 9.9% | — | — | 9.9% | 64.7% | 25.4% | +1.49 pips |
+| single 2R target | 1449 | 15.1% | — | — | 15.1% | 58.9% | 26.0% | +1.61 pips |
+| **1R/2R/3R, thirds (live)** | **1204** | **28.7%** | **10.3%** | **5.1%** | **13.4%** | **46.6%** | **24.7%** | **+7.87 pips** |
+
+The live rule's interval is **+5.76 … +9.98**, which excludes zero — and that
+is the convention talking, not a discovered edge. Under the weighted figures
+the same sample measured +0.13 with an interval spanning zero, and nothing
+about the entries or the exits changed between the two tables. A scale-out
+rule is flattered by target-distance accounting precisely because it reaches
+more targets; that is an artefact of what is being counted.
+
+Every other measured average in this document was taken under the WEIGHTED
+convention and has not been re-run. Treat those numbers as the record of how
+the variants compared to each other, which is what they were for, rather than
+as figures to put beside these.
 
 **It roughly doubles the share of trades that take money out** — 27.8%
 against 14.4% — for the same average. That is the whole effect, and it is

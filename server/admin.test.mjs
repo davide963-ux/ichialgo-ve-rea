@@ -21,47 +21,50 @@ describe('manualPips', () => {
     direction: 'LONG',
     entry: 1.1,
     stop: 1.099,
-    targetsCount: 3,
-    targetsHit: 0,
-    bankedPips: null,
+    targets: [1.102, 1.104, 1.106],
   };
 
-  it('is the whole move when nothing has banked', () => {
-    expect(manualPips({ ...base, exitPrice: 1.102 })).toBeCloseTo(20, 6);
+  /**
+   * A trade is credited with the distance from entry to the level it
+   * reached — never a fraction of it. A EUR/USD target 20 pips away that
+   * banks is 20 pips, not 6.7 because a third of the position closed.
+   */
+  it('credits the full distance to the target reached', () => {
+    expect(manualPips({ ...base, result: 'tp1', exitPrice: 1.102 })).toBeCloseTo(20, 6);
+    expect(manualPips({ ...base, result: 'tp2', exitPrice: 1.104 })).toBeCloseTo(40, 6);
+    expect(manualPips({ ...base, result: 'tp3', exitPrice: 1.106 })).toBeCloseTo(60, 6);
   });
 
-  it('weights the close by the fraction still in the market', () => {
-    // Two thirds already out at 12 pips; the last third closes at +20.
-    // 12 + 20/3 = 18.67 — NOT 12 + 20.
-    const got = manualPips({ ...base, targetsHit: 2, bankedPips: 12, exitPrice: 1.102 });
-    expect(got).toBeCloseTo(12 + 20 / 3, 6);
+  it("uses the target's STORED price, not the one typed in", () => {
+    // Closing by hand usually means price reached a level the scanner did
+    // not see. The level is the fact; the typed price is an approximation.
+    expect(manualPips({ ...base, result: 'tp1', exitPrice: 1.1035 })).toBeCloseTo(20, 6);
   });
 
-  it('carries the banked pips alone when everything is already out', () => {
-    expect(manualPips({ ...base, targetsHit: 3, bankedPips: 31, exitPrice: 1.2 })).toBeCloseTo(31, 6);
+  it('credits a stop at the price typed, because no target was reached', () => {
+    expect(manualPips({ ...base, result: 'sl', exitPrice: 1.099 })).toBeCloseTo(-10, 6);
   });
 
-  it('reports a loss as a negative', () => {
-    expect(manualPips({ ...base, exitPrice: 1.098 })).toBeCloseTo(-20, 6);
+  it('credits a break-even close at the price typed', () => {
+    expect(manualPips({ ...base, result: 'be', exitPrice: 1.1001 })).toBeCloseTo(1, 6);
+  });
+
+  it('falls back to the typed price on a row with no stored targets', () => {
+    expect(manualPips({ ...base, targets: null, result: 'tp1', exitPrice: 1.102 })).toBeCloseTo(20, 6);
   });
 
   it('is null when the ticket is unusable', () => {
-    expect(manualPips({ ...base, stop: 1.1, exitPrice: 1.102 })).toBeNull();
+    expect(manualPips({ ...base, stop: 1.1, result: 'tp1', exitPrice: 1.102 })).toBeNull();
   });
 
   it('handles a short', () => {
-    expect(manualPips({ ...base, direction: 'SHORT', stop: 1.101, exitPrice: 1.098 })).toBeCloseTo(20, 6);
+    const short = { ...base, direction: 'SHORT', stop: 1.101, targets: [1.098, 1.096, 1.094] };
+    expect(manualPips({ ...short, result: 'tp1', exitPrice: 1.098 })).toBeCloseTo(20, 6);
   });
 
   it('quotes a yen pair in yen pips', () => {
-    const got = manualPips({
-      ...base,
-      symbol: 'USD/JPY',
-      entry: 155.0,
-      stop: 154.8,
-      exitPrice: 155.2,
-    });
-    expect(got).toBeCloseTo(20, 6);
+    const jpy = { symbol: 'USD/JPY', direction: 'LONG', entry: 155.0, stop: 154.8, targets: [155.2] };
+    expect(manualPips({ ...jpy, result: 'tp1', exitPrice: 155.2 })).toBeCloseTo(20, 6);
   });
 });
 
@@ -133,12 +136,15 @@ run('closeByHand against PostgreSQL', () => {
     await recordSignals([row()], env);
     const out = await closeByHand({ id: row().id, result: 'tp1', exitPrice: 1.102 }, env);
     expect(out.ok).toBe(true);
-    expect(out.resultPips).toBeCloseTo(20, 6);
+    // TP1 of [1.101, 1.102, 1.103] is 10 pips from an entry of 1.1.
+    expect(out.resultPips).toBeCloseTo(10, 6);
 
     const [stored] = await recentSignals({}, env);
     expect(stored.result).toBe('tp1');
+    // The typed price is still stored as where you got out...
     expect(Number(stored.exit_price)).toBeCloseTo(1.102, 6);
-    expect(Number(stored.result_pips)).toBeCloseTo(20, 6);
+    // ...while the credit is the distance to the LEVEL.
+    expect(Number(stored.result_pips)).toBeCloseTo(10, 6);
     expect(stored.bars_held).not.toBeNull();
   });
 
@@ -168,7 +174,7 @@ run('closeByHand against PostgreSQL', () => {
       { id: row().id, result: 'tp1', exitPrice: 1.102, entry: 0.5, stop: 0.4 },
       env,
     );
-    expect(out.resultPips).toBeCloseTo(20, 6);
+    expect(out.resultPips).toBeCloseTo(10, 6);
   });
 
   it('will not close a trade twice', async () => {
@@ -209,11 +215,13 @@ run('closeByHand against PostgreSQL', () => {
     expect(stored.result_pips).toBeNull();
   });
 
-  it('adds the banked pips to the fraction still running', async () => {
+  it('credits the target reached, not a fraction of the position', async () => {
+    // row()'s targets are [1.101, 1.102, 1.103] from an entry of 1.1, so
+    // TP2 is 20 pips away. The old weighting reported 18.67 for this.
     await recordSignals([row()], env);
-    await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 12 }, env);
+    await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 20 }, env);
     const out = await closeByHand({ id: row().id, result: 'tp2', exitPrice: 1.102 }, env);
-    expect(out.resultPips).toBeCloseTo(12 + 20 / 3, 6);
+    expect(out.resultPips).toBeCloseTo(20, 6);
   });
 
   it('says so, rather than throwing, for an id that is not open', async () => {

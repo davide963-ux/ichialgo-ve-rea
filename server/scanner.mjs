@@ -371,8 +371,13 @@ export function resolveOpenTrade(trade, candles) {
     rules.targets.length === 1 ? [1] : rules.targets.map(() => 1 / rules.targets.length);
 
   let state = openExit(rules);
-  /** Pips already banked at targets, weighted by the slice each closed. */
-  let banked = 0;
+  /**
+   * The price of the FURTHEST level reached: the last target banked, or the
+   * stop/break-even it closed at if none ever banked. The trade is credited
+   * with the distance from entry to that, and nothing else — the same rule
+   * the backtest applies, which is what keeps the two in step.
+   */
+  let furthest = null;
   let hit = 0;
   let last = null;
 
@@ -384,16 +389,27 @@ export function resolveOpenTrade(trade, candles) {
     state = stepped.state;
 
     for (const fill of stepped.fills) {
-      // Raw pips, before spread. The backtest charges a spread because it is
-      // asking "would this have been profitable"; the history is recording
-      // what price did, and a broker's spread is not part of that.
-      const slice = pipsOf(trade.symbol, trade.direction, Number(trade.entry), rules.stop, fill.price, 0);
-      if (slice !== null) banked += slice * fill.fraction;
-      if (fill.at.startsWith('tp')) hit++;
+      if (fill.at.startsWith('tp')) {
+        hit++;
+        furthest = fill.price;
+      } else if (hit === 0) {
+        // Never reached a target, so the stop is as far as it got. A stop
+        // AFTER a target has banked does not walk the credit back.
+        furthest = fill.price;
+      }
       last = fill;
     }
 
     if (!stepped.done) continue;
+    /**
+     * Raw pips, before spread. The backtest charges one because it asks
+     * "would this have been profitable"; the history records what price
+     * did, and a broker's spread is not part of that.
+     */
+    const pips =
+      furthest === null
+        ? null
+        : pipsOf(trade.symbol, trade.direction, Number(trade.entry), rules.stop, furthest, 0);
     return {
       done: true,
       // How FAR it got. Any target at all is a win, so a trade that banked
@@ -403,7 +419,7 @@ export function resolveOpenTrade(trade, candles) {
       exitAt: bar.time,
       barsHeld: i - entryIndex,
       targetsHit: hit,
-      resultPips: banked,
+      resultPips: pips,
     };
   }
 
@@ -421,7 +437,19 @@ export function resolveOpenTrade(trade, candles) {
    * `null` is now reserved for "cannot say" — the entry bar is not in the
    * window — which is a different statement from "nothing has happened yet".
    */
-  return { done: false, targetsHit: hit, bankedPips: banked };
+  /**
+   * Running. `bankedPips` is the distance to the furthest target reached —
+   * what the trade has made so far by the same rule a closed one is judged
+   * by — or null when nothing has banked.
+   */
+  return {
+    done: false,
+    targetsHit: hit,
+    bankedPips:
+      hit === 0 || furthest === null
+        ? null
+        : pipsOf(trade.symbol, trade.direction, Number(trade.entry), rules.stop, furthest, 0),
+  };
 }
 
 /**

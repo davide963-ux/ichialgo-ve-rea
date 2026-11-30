@@ -35,23 +35,40 @@ import { pipsOf } from './strategy.bundle.mjs';
 export const MANUAL_RESULTS = ['tp1', 'tp2', 'tp3', 'sl', 'be', 'expired'];
 
 /**
- * Pips for a trade closed part-way through its scale-out.
+ * Pips for a trade closed by hand.
  *
- * The banked fraction is already realised and is carried as it stands. Only
- * what is STILL in the market closes at `exitPrice`, so the remaining pips
- * are weighted by the fraction that is left — closing a trade that has
- * already taken two of three targets does not realise a third exit at full
- * size.
+ * A trade is credited with the distance from its entry to the FURTHEST
+ * level it reached — the same rule the resolver and the backtest apply, so
+ * a row written here reads like any other.
+ *
+ * WHICH PRICE THAT IS DEPENDS ON THE OUTCOME CHOSEN
+ * ─────────────────────────────────────────────────
+ * For a target, it is that target's STORED price, not the price typed in.
+ * The usual reason to close by hand is that price reached a level the
+ * scanner did not see, so the level is the fact and the typed price is an
+ * approximation of where you got out; crediting the stored target keeps the
+ * figure identical to what the scanner would have written had it caught it.
+ *
+ * For a stop or a break-even, no target was reached, so the price typed in
+ * IS the furthest the trade got and is what it is credited with.
  */
-export function manualPips({ symbol, direction, entry, stop, exitPrice, targetsCount, targetsHit, bankedPips }) {
-  const total = Number(targetsCount) > 0 ? Number(targetsCount) : 1;
-  const hit = Math.min(Math.max(Number(targetsHit) || 0, 0), total);
-  const remaining = (total - hit) / total;
-  const banked = Number.isFinite(Number(bankedPips)) ? Number(bankedPips) : 0;
-  if (remaining === 0) return banked; // everything was already out
-  const slice = pipsOf(symbol, direction, Number(entry), Number(stop), Number(exitPrice), 0);
-  if (slice === null) return null;
-  return banked + slice * remaining;
+export function manualPips({ symbol, direction, entry, stop, exitPrice, targets, result }) {
+  const level = levelFor(targets, result, exitPrice);
+  if (level === null) return null;
+  return pipsOf(symbol, direction, Number(entry), Number(stop), Number(level), 0);
+}
+
+/** The price a given outcome is credited at. */
+function levelFor(targets, result, exitPrice) {
+  const list = Array.isArray(targets) ? targets.map(Number).filter(Number.isFinite) : [];
+  const m = /^tp([123])$/.exec(String(result));
+  if (m) {
+    const idx = Number(m[1]) - 1;
+    // Fall back to the typed price when the row predates three targets.
+    if (idx < list.length) return list[idx];
+    return Number.isFinite(Number(exitPrice)) ? Number(exitPrice) : null;
+  }
+  return Number.isFinite(Number(exitPrice)) ? Number(exitPrice) : null;
 }
 
 /**
@@ -111,9 +128,8 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
           entry: trade.entry,
           stop: trade.stop_loss,
           exitPrice: price,
-          targetsCount: targets.length,
-          targetsHit: hit,
-          bankedPips: trade.banked_pips,
+          targets,
+          result,
         });
 
   const closed = await closeTrade(
