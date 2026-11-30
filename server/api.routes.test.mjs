@@ -56,14 +56,14 @@ export const serves = (deployed, { prefix, hasSubPath }) =>
 /**
  * Functions that are not market-data proxy routes and never will be.
  *
- * These two own their own handlers deliberately: the proxy's middleware is
+ * These own their own handlers deliberately: the proxy's middleware is
  * GET-only and forwards to an upstream provider, which is the wrong shape for
  * a token-guarded POST that writes to Postgres and for a read straight out of
- * it. They are still subject to the SHAPE rule above — both are bare paths
- * with no segment after the prefix, so both must be static files, which is
+ * it. They are still subject to the SHAPE rule above — each is a bare path
+ * with no segment after the prefix, so each must be a static file, which is
  * what the test below checks.
  */
-const STANDALONE = new Set(['scan', 'signals']);
+const STANDALONE = new Set(['scan', 'signals', 'admin']);
 
 describe('proxy routes vs Vercel functions', () => {
   it('finds the route table (so this cannot pass by reading nothing)', () => {

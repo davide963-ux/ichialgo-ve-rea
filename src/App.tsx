@@ -4,6 +4,7 @@ import { DEFAULT_TIMEFRAME, isTimeframe } from './config/timeframes';
 import { useMarketDataConnection } from './hooks/useMarketData';
 import { useStrategyEngine } from './hooks/useSignals';
 import { CalculatorPage } from './pages/CalculatorPage';
+import { Admin } from './pages/Admin';
 import { Dashboard } from './pages/Dashboard';
 import { History } from './pages/History';
 import { NotFound } from './pages/NotFound';
@@ -60,6 +61,9 @@ export default function App() {
           <Route path="/pair/:slug" element={<PairPage />} />
           <Route path="/history" element={<History />} />
           <Route path="/calculator" element={<CalculatorPage />} />
+          {/* Not linked from the nav: it is an operator's page, not a
+              visitor's. The API behind it is what is actually guarded. */}
+          <Route path="/admin" element={<Admin />} />
           {/* Routes that existed only to show strategy output. Redirected
               rather than 404'd, so old links and bookmarks still land.
               /history is no longer among them — it is a real page again. */}

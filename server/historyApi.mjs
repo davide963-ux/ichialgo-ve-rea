@@ -17,6 +17,9 @@
  */
 const ROUTES = {
   '/api/signals': () => import('../api/signals.js'),
+  // The admin write path, so /admin works in dev exactly as in production
+  // rather than only against the deployed site.
+  '/api/admin': () => import('../api/admin.js'),
   '/api/scan': () => import('../api/scan.js'),
 };
 

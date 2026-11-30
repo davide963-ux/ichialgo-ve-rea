@@ -1789,3 +1789,173 @@ select.input {
     display: none;
   }
 }
+
+/* ── admin ───────────────────────────────────────────────────────────────
+   An operator's page: close a trade the resolver could not, and make a
+   results image. Laid out for a phone first, because noticing that a trade
+   needs settling is something that happens away from a desk. */
+.admin-gate {
+  max-width: 540px;
+}
+
+.admin-gate form {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-gate input {
+  flex: 1 1 260px;
+  min-width: 0;
+  padding: 9px 12px;
+  font: inherit;
+  font-family: var(--font-num);
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.admin-gate input:focus-visible {
+  outline: none;
+  border-color: var(--mint);
+  box-shadow: 0 0 0 3px var(--mint-glow);
+}
+
+.admin-trades {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.admin-trade {
+  padding: 12px 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.admin-trade-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-md);
+}
+
+/* Pushed right so the age never sits between the pair and its direction. */
+.admin-age {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+}
+
+.admin-trade-levels {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+}
+
+.admin-trade-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-trade-form label,
+.admin-image-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-xs);
+}
+
+.admin-trade-form select,
+.admin-trade-form input,
+.admin-image-controls select {
+  padding: 8px 10px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+
+.admin-trade-form input {
+  font-family: var(--font-num);
+  width: 10ch;
+}
+
+.admin-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--fs-sm);
+}
+
+.admin-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  font-size: var(--fs-sm);
+  color: var(--red);
+  background: var(--red-soft);
+  border: 1px solid var(--red);
+  border-radius: var(--r-md);
+}
+
+.admin-image-controls {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+/* Daily / weekly. */
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.seg button {
+  padding: 8px 16px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.seg button.on {
+  color: var(--bg);
+  background: var(--mint);
+  font-weight: 700;
+}
+
+/* The canvas is drawn at 2x and shown at CSS width, so the PNG is sharp. */
+.admin-canvas {
+  display: block;
+  width: 100%;
+  max-width: 780px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+}
+
+.admin-note {
+  max-width: 780px;
+  margin-top: 10px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
