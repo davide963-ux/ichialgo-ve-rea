@@ -457,6 +457,30 @@ run('db.mjs against PostgreSQL', () => {
       expect(Number(open.banked_pips)).toBeCloseTo(12.5, 6);
       expect(Number(open.targets_hit)).toBe(2);
     });
+
+    /**
+     * Rows that reached their target before banked_pips existed sit at the
+     * current count with a null pip figure. They must be fillable WITHOUT
+     * re-announcing a target the reader was told about hours ago.
+     */
+    it('backfills a missing pip figure silently, without calling it news', async () => {
+      await recordSignals([row()], env);
+      expect(await advanceTrade({ id: row().id, targetsHit: 2 }, env)).toBe(true);
+      expect((await openTrades(env))[0].banked_pips).toBeNull();
+
+      // Same count, now with a figure: written, but NOT announced.
+      expect(await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 12.5 }, env)).toBe(false);
+      expect(Number((await openTrades(env))[0].banked_pips)).toBeCloseTo(12.5, 6);
+    });
+
+    it('does not rewrite a pip figure it already has', async () => {
+      // The replay recomputes this every scan; float jitter must not churn
+      // the table or, worse, look like progress.
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 7 }, env);
+      expect(await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 7.0000001 }, env)).toBe(false);
+      expect(Number((await openTrades(env))[0].banked_pips)).toBeCloseTo(7, 6);
+    });
   });
 
   describe('countSignalsSince — the dashboard\'s "signals today"', () => {

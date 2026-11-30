@@ -541,15 +541,47 @@ export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = 
   if (!Number.isFinite(targetsHit) || targetsHit <= 0) return false;
   const q = sql(env);
   const banked = Number.isFinite(bankedPips) ? bankedPips : null;
+  /**
+   * Two jobs, one statement, and only ONE of them is news.
+   *
+   * The gate used to be `targets_hit < n` alone, which was right for
+   * announcing and wrong for storing: a row already sitting at the current
+   * count could never be written again, so rows that reached their target
+   * before banked_pips existed kept a null pip figure for ever. Backfilling
+   * them has to be possible without re-announcing a target the reader was
+   * told about hours ago.
+   *
+   * So the WHERE admits both cases — the trade went further, or its pip
+   * figure is missing — and the CTE carries the PREVIOUS count out, because
+   * RETURNING sees the row after the update. Advance is `previous < n`,
+   * which is the only thing that gets announced; a backfill writes silently.
+   *
+   * Deliberately not re-written on every scan when nothing changed: the
+   * replay recomputes banked_pips each run and floating point would make it
+   * differ in the last digit, so `banked_pips is null` keeps that churn out
+   * of the table.
+   *
+   * `greatest` on the SET, not a bare assignment. The backfill branch
+   * admits rows whose count is ALREADY at or above this one, so assigning
+   * directly would let a run holding fewer candles walk a trade backwards
+   * while filling in its pips — and the next run would then re-announce a
+   * target as if it were new.
+   */
   const rows = await q`
-    update signals
-       set targets_hit = ${targetsHit},
-           banked_pips = ${banked}
-     where id = ${id}
-       and result = 'open'
-       and coalesce(targets_hit, 0) < ${targetsHit}
-    returning id`;
-  return rows.length > 0;
+    with prev as (
+      select coalesce(targets_hit, 0) as hit from signals where id = ${id}
+    )
+    update signals s
+       set targets_hit = greatest(coalesce(s.targets_hit, 0), ${targetsHit}),
+           banked_pips = coalesce(${banked}, s.banked_pips)
+      from prev
+     where s.id = ${id}
+       and s.result = 'open'
+       and (prev.hit < ${targetsHit} or s.banked_pips is null)
+    returning prev.hit as previous_hit`;
+  if (rows.length === 0) return false;
+  // News only when it actually went further than the row had ever been.
+  return Number(rows[0].previous_hit) < targetsHit;
 }
 
 /**
