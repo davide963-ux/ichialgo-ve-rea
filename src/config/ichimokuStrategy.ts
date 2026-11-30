@@ -221,6 +221,40 @@ export interface IchimokuConfig {
    * position in place and simply hide it.
    */
   tradeFrom: number | null;
+  /**
+   * Refuse a signal whose stop sits closer than this many pips.
+   *
+   * A 4-pip stop is not a tighter version of a 25-pip one, it is a
+   * different bet: measured over the fixtures, trades with a stop under 10
+   * pips are stopped out about 40% of the time against about 20% for the
+   * 25-40 band, and once a 1-pip spread is charged the tightest band's
+   * interval spans zero while every wider band stays positive. A quarter of
+   * the risk going to the spread before the trade starts is the structural
+   * reason; the stop-out rate is what you notice.
+   *
+   * The stop is a fraction of the 26-bar range, so a tiny one means the
+   * range itself has collapsed — the market is not moving enough for this
+   * system to have an opinion worth acting on.
+   *
+   * 0 switches it off.
+   */
+  minStopPips: number;
+  /**
+   * After a stop-out, refuse new signals on that pair for this many minutes.
+   *
+   * Three entries in a row on one pair, each stopped, is the same wrong read
+   * being taken three times: the conditions that produced the first signal
+   * are still there when the second fires. A pause does not improve the
+   * read, it limits what one of them costs.
+   *
+   * Only a genuine stop starts it. A trade that banked a target and then
+   * had its remainder stopped is a winner, and a break-even scratch is not
+   * a loss, so neither pauses the pair.
+   *
+   * Counted in minutes of BAR TIME, so it means the same hour whatever
+   * timeframe the system is run on. 0 switches it off.
+   */
+  cooldownMinutesAfterStop: number;
 }
 
 export const ICHIMOKU: IchimokuConfig = {
@@ -242,6 +276,8 @@ export const ICHIMOKU: IchimokuConfig = {
   breakEvenAtPips: 10,
   breakEvenLockPips: 1,
   tradeFrom: null,
+  minStopPips: 10,
+  cooldownMinutesAfterStop: 60,
 };
 
 /**

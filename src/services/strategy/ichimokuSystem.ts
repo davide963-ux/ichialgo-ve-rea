@@ -212,6 +212,11 @@ interface OpenPosition {
   at: number;
   barTime: number;
   kind: EntryType;
+  /**
+   * Targets banked so far. A trade that took one and then had the rest
+   * stopped is a WINNER, so it must not start the post-stop cooldown.
+   */
+  banked: number;
 }
 
 /** What the detector is waiting for between the two bars of a setup. */
@@ -337,8 +342,30 @@ export function analyseIchimoku(
     const long = direction === 'LONG';
     const { stop, level: stopLevel } = stopFor(f, kind, long, config, extreme);
     const entry = f.bar.close;
+    /**
+     * The pair is paused after a stop-out.
+     *
+     * Refused HERE rather than by skipping the bar, and that is the same
+     * lesson `tradeFrom` carries: a `continue` would leave `prevSide` stale,
+     * so a cloud break that happened DURING the pause would be reported as
+     * a break on the first bar after it. Arming, expiry and the side
+     * tracking all keep running; the only thing that cannot happen is a new
+     * position.
+     */
+    if (pausedUntil !== null && f.bar.time < pausedUntil) return null;
+
     const risk = Math.abs(entry - stop);
     if (risk <= 0) return null;
+    /**
+     * Too tight to be a trade. See `minStopPips`: the stop is a fraction of
+     * the 26-bar range, so a few pips means the range has collapsed and the
+     * spread is about to be a quarter of the risk.
+     *
+     * Refused HERE, where the ticket is built, so the browser, the backtest
+     * and the scanner all refuse the same signals — and so the rest of the
+     * bar's bookkeeping still runs.
+     */
+    if (config.minStopPips > 0 && risk / f.pip < config.minStopPips) return null;
     /**
      * Three targets at fixed multiples of the risk, nearest first. The
      * furthest is what `rewardMultiple` names and what sizes the ticket; the
@@ -391,8 +418,16 @@ export function analyseIchimoku(
       fractions: config.targetFractions,
       breakEven,
     };
-    return { rules, state: openExit(rules), at: f.i, barTime: f.bar.time, kind };
+    return { rules, state: openExit(rules), at: f.i, barTime: f.bar.time, kind, banked: 0 };
   };
+
+  /**
+   * Bar time until which this pair is paused after a stop-out, or null.
+   *
+   * Held across the loop rather than derived, because the stop that caused
+   * it may be far behind the bar being judged.
+   */
+  let pausedUntil: number | null = null;
 
   for (let i = 1; i < candles.length; i++) {
     const f = ctx.at(i);
@@ -434,7 +469,8 @@ export function analyseIchimoku(
       // deciding it against a bar it never held.
       if (i > position.at) {
         const held = position;
-        const { done, state } = stepExit(f.bar, held.rules, held.state);
+        const { fills, done, state } = stepExit(f.bar, held.rules, held.state);
+        for (const fill of fills) if (fill.at.startsWith('tp')) held.banked++;
         /**
          * The pair is free when the position is FLAT, not when the first
          * target fills. A partially scaled-out trade still has money in the
@@ -442,8 +478,18 @@ export function analyseIchimoku(
          * signal on top of it would be holding two positions on one pair —
          * the thing one-trade-per-pair exists to prevent.
          */
-        if (done) position = null;
-        else held.state = state;
+        if (done) {
+          /**
+           * A genuine stop pauses the pair. Not a partial winner whose
+           * remainder was stopped — that banked money — and not a
+           * break-even scratch, which closed at a profit by design.
+           */
+          const closedAt = fills[fills.length - 1]?.at;
+          if (held.banked === 0 && closedAt === 'sl' && config.cooldownMinutesAfterStop > 0) {
+            pausedUntil = f.bar.time + config.cooldownMinutesAfterStop * 60;
+          }
+          position = null;
+        } else held.state = state;
       }
 
       if (position) {

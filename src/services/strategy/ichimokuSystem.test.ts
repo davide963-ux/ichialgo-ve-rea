@@ -822,3 +822,112 @@ describe('Kumo retest', () => {
     }
   });
 });
+
+/**
+ * Two risk rules that are properties of the DETECTOR, so the browser, the
+ * backtest and the scanner cannot disagree about them.
+ *
+ * Both are asserted over the real fixtures rather than crafted candles: the
+ * question is not "can this fire" but "does it ever fail across 5000 bars".
+ */
+describe('risk rules', () => {
+  /** Replay a signal against the candles after it, as every caller does. */
+  const outcomeOf = (signal: ReturnType<typeof analyseIchimoku>['signals'][number], candles: Candle[]) => {
+    const start = candles.findIndex((c) => c.time === signal.barTime);
+    if (start === -1) return null;
+    const rules = {
+      direction: signal.direction,
+      entry: signal.entry,
+      stop: signal.stop,
+      targets: signal.targets ?? [signal.target],
+      fractions: ICHIMOKU.targetFractions,
+      breakEven:
+        signal.breakEven !== null && signal.breakEvenStop !== null
+          ? { trigger: signal.breakEven, stop: signal.breakEvenStop }
+          : null,
+    };
+    let state = openExit(rules);
+    let banked = 0;
+    for (let i = start + 1; i < candles.length; i++) {
+      const stepped = stepExit(candles[i]!, rules, state);
+      state = stepped.state;
+      for (const fill of stepped.fills) if (fill.at.startsWith('tp')) banked++;
+      if (stepped.done) {
+        const at = stepped.fills[stepped.fills.length - 1]?.at;
+        return { closedAt: candles[i]!.time, stopped: banked === 0 && at === 'sl' };
+      }
+    }
+    return null; // still running at the end of the data
+  };
+
+  describe('minimum stop distance', () => {
+    it('never emits a signal whose stop is tighter than the floor', () => {
+      for (const [csv, symbol] of PAIRS) {
+        const candles = parseCsv(csv);
+        const { signals } = analyseIchimoku(candles, symbol, '1H', ICHIMOKU, 0);
+        for (const s of signals) {
+          expect(s.stopPips, `${symbol} ${s.id} stop ${s.stopPips}`).toBeGreaterThanOrEqual(
+            ICHIMOKU.minStopPips,
+          );
+        }
+      }
+    });
+
+    it('is actually removing signals, not passing because none were tight', () => {
+      // Guard the guard: a floor that filtered nothing would pass the test
+      // above for ever while doing nothing at all.
+      let tight = 0;
+      for (const [csv, symbol] of PAIRS) {
+        const candles = parseCsv(csv);
+        const { signals } = analyseIchimoku(candles, symbol, '1H', { ...ICHIMOKU, minStopPips: 0 }, 0);
+        tight += signals.filter((s) => s.stopPips < ICHIMOKU.minStopPips).length;
+      }
+      expect(tight).toBeGreaterThan(0);
+    });
+
+    it('lets everything through when the floor is off', () => {
+      const candles = parseCsv(eurusd);
+      const off = analyseIchimoku(candles, 'EUR/USD', '1H', { ...ICHIMOKU, minStopPips: 0 }, 0);
+      const on = analyseIchimoku(candles, 'EUR/USD', '1H', ICHIMOKU, 0);
+      expect(off.signals.length).toBeGreaterThan(on.signals.length);
+    });
+  });
+
+  describe('cooldown after a stop-out', () => {
+    it('opens nothing on a pair for an hour after it is stopped out', () => {
+      const cooldown = ICHIMOKU.cooldownMinutesAfterStop * 60;
+      let checked = 0;
+      for (const [csv, symbol] of PAIRS) {
+        const candles = parseCsv(csv);
+        const { signals } = analyseIchimoku(candles, symbol, '1H', ICHIMOKU, 0);
+        for (let i = 0; i < signals.length - 1; i++) {
+          const out = outcomeOf(signals[i]!, candles);
+          if (!out?.stopped) continue;
+          checked++;
+          expect(
+            signals[i + 1]!.barTime,
+            `${symbol}: a signal opened ${signals[i + 1]!.barTime - out.closedAt}s after a stop`,
+          ).toBeGreaterThanOrEqual(out.closedAt + cooldown);
+        }
+      }
+      // Guard the guard again: the fixtures must contain stop-outs.
+      expect(checked, 'there must be stop-outs to check against').toBeGreaterThan(10);
+    });
+
+    it('does not pause the pair after a win or a break-even scratch', () => {
+      // A trade that banked a target is a winner, and a break-even close
+      // was at a profit by design. Pausing on those would throw away good
+      // signals for no reason, so the rule is narrow on purpose.
+      const candles = parseCsv(eurusd);
+      const { signals } = analyseIchimoku(candles, 'EUR/USD', '1H', ICHIMOKU, 0);
+      const cooldown = ICHIMOKU.cooldownMinutesAfterStop * 60;
+      let followedSoon = 0;
+      for (let i = 0; i < signals.length - 1; i++) {
+        const out = outcomeOf(signals[i]!, candles);
+        if (!out || out.stopped) continue;
+        if (signals[i + 1]!.barTime < out.closedAt + cooldown) followedSoon++;
+      }
+      expect(followedSoon, 'a non-stop close must not pause the pair').toBeGreaterThan(0);
+    });
+  });
+});

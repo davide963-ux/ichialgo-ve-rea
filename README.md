@@ -497,6 +497,53 @@ thirds stopping later does not undo it. The history records how FAR a trade
 got (`tp1`, `tp2`, `tp3`) rather than a bare win or loss, because none of
 those three words describes "banked a third, stopped the rest".
 
+### Two risk rules that cost signals and buy nothing measurable
+
+Both came from watching the thing run, not from a sweep, and both are
+properties of the DETECTOR — so the browser, the backtest and the scanner
+refuse the same signals rather than three implementations agreeing by luck.
+
+**`minStopPips: 10`.** A 4-pip stop is not a tighter version of a 25-pip one,
+it is a different bet. Measured over the fixtures:
+
+| stop size | trades | win | stopped out | avg (1-pip spread) | 95% CI |
+|---|---|---|---|---|---|
+| 0–5 pips | 14 | 64.3% | 35.7% | +3.55 | **−0.38 … 7.48** |
+| 5–10 | 81 | 56.8% | **43.2%** | +6.23 | 3.17 … 9.28 |
+| 10–15 | 110 | 49.1% | 40.0% | +5.69 | 2.17 … 9.21 |
+| 25–40 | 324 | 25.9% | **20.1%** | +8.50 | 4.61 … 12.39 |
+
+Tight stops are hit **about twice as often**, and the tightest band's interval
+spans zero once a spread is charged while every wider band stays clear of it.
+The structural reason is that a 1-pip spread is a quarter of a 4-pip risk
+before the trade starts — and since the stop is a fraction of the 26-bar
+range, a tiny one means the range itself has collapsed.
+
+**`cooldownMinutesAfterStop: 60`.** Three entries on one pair, one after
+another, all stopped, is the same wrong read taken three times: the
+conditions that produced the first signal are still there when the second
+fires. The pause does not improve the read, it limits what one of them costs.
+Only a genuine stop starts it — a trade that banked a target and then had its
+remainder stopped is a winner, and a break-even close was at a profit by
+design, so neither pauses the pair.
+
+**What they measure.** Nothing, and that is the honest answer:
+
+| | trades | win | stopped out | avg (1-pip spread) | 95% CI |
+|---|---|---|---|---|---|
+| neither rule | 1204 | 28.7% | 24.7% | +6.87 | 4.76 … 8.98 |
+| min stop only | 1141 | 26.9% | 23.3% | +7.04 | 4.82 … 9.26 |
+| cooldown only | 1169 | 28.6% | 24.1% | +6.75 | 4.62 … 8.88 |
+| **both (live)** | **1112** | **26.6%** | **23.0%** | **+6.87** | **4.64 … 9.11** |
+
+7.6% fewer trades, a slightly lower stop-out rate, and an average that does
+not move. They buy fewer bad tickets and fewer clustered losses, not an edge.
+
+One caveat on the cooldown's size: these fixtures are 1H, where sixty minutes
+is a single bar, so it can only ever block the next one. The scanner runs 30M,
+where the same hour blocks two — so the live effect is larger than the table
+shows, and the table is not evidence that it is small.
+
 > ### ⚠ The pip convention changed, and every average below moved with it
 >
 > A trade is now credited with **the distance from its entry to the furthest
