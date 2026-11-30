@@ -1,0 +1,21 @@
+-- Pips already realised on a trade that is still running.
+--
+-- WHY A RUNNING TRADE NEEDS A PIP FIGURE AT ALL
+-- ─────────────────────────────────────────────
+-- With one target a trade was all-or-nothing: until it closed there was
+-- nothing realised to report, and result_pips stayed null for a good reason.
+-- Scaling out across three targets broke that. A trade that banked TP1 has
+-- CLOSED a third of its position at a profit -- that money is in the account
+-- and cannot be given back -- while the rest is still in the market.
+--
+-- result_pips cannot carry it. That column means "what this trade finally
+-- made", it is what the stats sum over closed rows, and writing a running
+-- figure into it would turn an unfinished trade into a finished one in every
+-- query that reads it.
+--
+-- So the realised-so-far figure gets its own column, null while nothing has
+-- banked. When the trade closes, result_pips takes over and carries the whole
+-- amount INCLUDING these pips -- which is why the stats add banked_pips only
+-- for rows that are still open, and result_pips only for rows that are not.
+-- A row is one or the other, never both, so nothing is counted twice.
+alter table signals add column if not exists banked_pips double precision;

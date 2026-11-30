@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useActiveSignals, type ActiveSignal } from '../hooks/useActiveSignals';
 import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
+import { signedPips } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
 import { entryTag } from '../config/entryLabels';
 import { pairToSlug } from '../config/pairs';
@@ -149,8 +150,18 @@ export function ActiveSignalsCard() {
                         {/* How far it has got. A banked target cannot be
                             lost again, so this is the one number that says
                             whether the trade is already a winner. */}
+                        {/*
+                          A banked target cannot be given back, so a trade
+                          that has reached one is already a winner and the
+                          pips on the closed fraction are real. Showing the
+                          count without the money was the half-answer.
+                        */}
                         <span className={hit > 0 ? 'pos' : 'muted'}>
-                          {hit === 0 ? 'no target yet' : `TP${hit} banked`}
+                          {hit === 0
+                            ? 'no target yet'
+                            : `TP${hit} banked${
+                                s.banked_pips === null ? '' : ` · ${signedPips(s.banked_pips)}`
+                              }`}
                         </span>
                         <span>{formatAgo(s.bar_time * 1000, now)}</span>
                       </span>

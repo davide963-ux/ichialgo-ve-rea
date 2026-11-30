@@ -105,4 +105,46 @@ describe('summarisePairs', () => {
     expect(out[0]!.recent.at(-1)!.bar_time).toBe(29);
     expect(out[0]!.resolved, 'the counts still cover everything').toBe(30);
   });
+
+  describe('a running trade that has banked a target', () => {
+    /**
+     * Once a target fills, the exit rule records the trade as tp<n>
+     * whatever happens to the remainder — a stop on the rest still reads
+     * tp1, never sl. So its win/loss question is already answered, and
+     * leaving it in "open, unknown" understated the record: a pair could
+     * have every trade banked and in profit and still read "0 of 0".
+     */
+    it('counts as both decided and a win', () => {
+      const [p] = summarisePairs([
+        row({ result: 'open', targets_hit: 1, banked_pips: 7 }),
+        row({ bar_time: 1, result: 'sl', result_pips: -20 }),
+      ]);
+      expect(p!.resolved).toBe(2);
+      expect(p!.wins).toBe(1);
+    });
+
+    it('contributes its banked pips, not its unrealised ones', () => {
+      const [p] = summarisePairs([row({ result: 'open', targets_hit: 2, banked_pips: 12.5 })]);
+      expect(p!.netPips).toBeCloseTo(12.5, 6);
+    });
+
+    it('is not counted twice once it closes', () => {
+      // result_pips on a closed trade already includes what was banked on
+      // the way. Adding banked_pips as well would inflate every
+      // scaled-out trade.
+      const [p] = summarisePairs([
+        row({ result: 'tp2', result_pips: 25, targets_hit: 2, banked_pips: 12.5 }),
+      ]);
+      expect(p!.netPips).toBeCloseTo(25, 6);
+      expect(p!.wins).toBe(1);
+      expect(p!.resolved).toBe(1);
+    });
+
+    it('leaves a trade with nothing banked undecided', () => {
+      const [p] = summarisePairs([row({ result: 'open', targets_hit: 0, banked_pips: null })]);
+      expect(p!.resolved).toBe(0);
+      expect(p!.wins).toBe(0);
+      expect(p!.netPips).toBeNull();
+    });
+  });
 });

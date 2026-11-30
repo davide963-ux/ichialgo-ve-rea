@@ -51,14 +51,34 @@ export function summarisePairs(signals: readonly StoredSignal[], limit = 12): Pa
     .map(([symbol, rows]) => {
       // `signals` arrives newest first; the strip wants the opposite.
       const ordered = [...rows].sort((a, b) => a.bar_time - b.bar_time);
-      const done = ordered.filter((r) => r.result !== 'open' && r.result !== 'expired');
-      const scored = done.filter((r) => r.result_pips !== null);
+      /**
+       * A RUNNING TRADE THAT BANKED A TARGET IS ALREADY DECIDED.
+       *
+       * Not a forecast: once a target fills, the exit rule records the
+       * trade as tp<n> whatever happens to the rest — a stop on the
+       * remainder still reads tp1, never sl. So its win/loss question is
+       * answered and only the SIZE is open, which is why it counts in both
+       * `resolved` and `wins`. A trade with nothing banked is genuinely
+       * undecided and stays out of both.
+       */
+      const winningOpen = (r: StoredSignal) => r.result === 'open' && (r.targets_hit ?? 0) > 0;
+      const decided = ordered.filter(
+        (r) => (r.result !== 'open' && r.result !== 'expired') || winningOpen(r),
+      );
+      /**
+       * Realised pips: result_pips once closed, banked_pips while running.
+       * Never both — result_pips already includes what was banked on the
+       * way, so adding them would double-count every scaled-out trade.
+       */
+      const realised = decided
+        .map((r) => (winningOpen(r) ? r.banked_pips : r.result_pips))
+        .filter((v): v is number => v !== null && Number.isFinite(v));
       return {
         symbol,
         recent: ordered.slice(-limit),
-        resolved: done.length,
-        wins: done.filter((r) => r.result.startsWith('tp')).length,
-        netPips: scored.length > 0 ? scored.reduce((a, r) => a + (r.result_pips ?? 0), 0) : null,
+        resolved: decided.length,
+        wins: decided.filter((r) => r.result.startsWith('tp') || winningOpen(r)).length,
+        netPips: realised.length > 0 ? realised.reduce((a, v) => a + v, 0) : null,
       };
     })
     .sort((a, b) => a.symbol.localeCompare(b.symbol));

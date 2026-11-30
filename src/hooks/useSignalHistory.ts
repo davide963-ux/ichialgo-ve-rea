@@ -61,6 +61,12 @@ export interface StoredSignal {
   targets: number[] | null;
   /** How many of them banked. */
   targets_hit: number | null;
+  /**
+   * Pips already realised on the closed fraction of a RUNNING trade. Null
+   * once the trade closes, where result_pips carries the whole amount —
+   * including these — so the two must never be added together.
+   */
+  banked_pips: number | null;
   /** Which entry fired: 'breakout' or 'pullback'. Null on retired rows. */
   entry_type: string | null;
   /**
@@ -152,6 +158,7 @@ const toSignal = (r: Record<string, unknown>): StoredSignal =>
     break_even: n(r.break_even),
     targets: Array.isArray(r.targets) ? r.targets.map((v) => Number(v)).filter(Number.isFinite) : null,
     targets_hit: n(r.targets_hit),
+    banked_pips: n(r.banked_pips),
     exit_price: n(r.exit_price),
     exit_at: n(r.exit_at),
     bars_held: n(r.bars_held),

@@ -386,8 +386,8 @@ export async function openTrades(env = process.env) {
     select id, symbol, timeframe, direction, entry, stop_loss, take_profit, stop_pips,
            -- Needed to replay the break-even move when the trade is resolved.
            break_even, break_even_stop, targets, targets_hit,
-           -- Not needed to resolve one, but the header card shows it.
-           entry_type,
+           -- Not needed to resolve one, but the header card shows them.
+           entry_type, banked_pips,
            extract(epoch from bar_time)::double precision as bar_time,
            extract(epoch from detected_at)::double precision as detected_at
     from signals
@@ -454,7 +454,7 @@ export async function recentSignals(
            direction, entry, stop_loss, take_profit, targets, targets_hit, stop_pips, break_even, break_even_stop,
            result, exit_price,
            extract(epoch from exit_at)::double precision     as exit_at,
-           bars_held, result_pips
+           bars_held, result_pips, banked_pips
     from signals
     where strategy = any(${strategies})
       and (${symbol}::text is null or symbol = ${symbol})
@@ -471,16 +471,44 @@ export async function recentSignals(
  */
 export async function signalStats(env = process.env, strategies = STRATEGIES) {
   const q = sql(env);
+  /**
+   * A RUNNING TRADE THAT HAS BANKED A TARGET COUNTS AS A WIN.
+   *
+   * That is not optimism, it is what the exit rule guarantees. Once a target
+   * fills, `outcomeOf` records the trade as `tp<n>` whatever happens next:
+   * if the remaining position is stopped out, the result is still tp1, not
+   * sl. So a trade with targets_hit > 0 can no longer be recorded as a loss.
+   * The only thing still undecided is how BIG the win is.
+   *
+   * Leaving it in the "open, outcome unknown" bucket therefore understated
+   * the record: a pair could have three trades all banked and in profit and
+   * read "0 of 0 reached a target".
+   *
+   * `won` is the count that may still grow; `tp` stays the count of
+   * FINISHED winners, so the two can be told apart by anything that needs
+   * to. A trade with nothing banked is still genuinely undecided and stays
+   * out of both.
+   *
+   * net_pips adds result_pips for closed rows and banked_pips for open ones.
+   * A row is one or the other, never both, so nothing is counted twice —
+   * and result_pips on a closed trade already includes the pips that were
+   * banked on the way, which is why the open filter is required rather than
+   * merely tidy.
+   */
   return q`
     select strategy, entry_type, symbol,
            count(*)                                            as total,
            count(*) filter (where result = 'open')              as open,
+           count(*) filter (where result = 'open' and coalesce(targets_hit, 0) > 0) as open_winning,
            count(*) filter (where result in ('tp','tp1','tp2','tp3')) as tp,
+           count(*) filter (where result in ('tp','tp1','tp2','tp3')
+                               or (result = 'open' and coalesce(targets_hit, 0) > 0)) as won,
            count(*) filter (where result = 'tp3')               as tp3,
            count(*) filter (where result = 'sl')                as sl,
            count(*) filter (where result = 'be')                as be,
            count(*) filter (where result = 'expired')           as expired,
-           sum(result_pips) filter (where result in ('tp','tp1','tp2','tp3','sl','be')) as net_pips,
+           coalesce(sum(result_pips) filter (where result in ('tp','tp1','tp2','tp3','sl','be')), 0)
+             + coalesce(sum(banked_pips) filter (where result = 'open'), 0) as net_pips,
            avg(stop_pips)   filter (where result in ('tp','tp1','tp2','tp3','sl','be')) as avg_stop_pips
     from signals
     where strategy = any(${strategies})
@@ -509,12 +537,14 @@ export async function signalStats(env = process.env, strategies = STRATEGIES) {
  * `result = 'open'` keeps it off closed rows: a trade that has already
  * resolved has a final targets_hit and must not be edited afterwards.
  */
-export async function advanceTrade({ id, targetsHit }, env = process.env) {
+export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = process.env) {
   if (!Number.isFinite(targetsHit) || targetsHit <= 0) return false;
   const q = sql(env);
+  const banked = Number.isFinite(bankedPips) ? bankedPips : null;
   const rows = await q`
     update signals
-       set targets_hit = ${targetsHit}
+       set targets_hit = ${targetsHit},
+           banked_pips = ${banked}
      where id = ${id}
        and result = 'open'
        and coalesce(targets_hit, 0) < ${targetsHit}

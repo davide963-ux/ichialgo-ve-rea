@@ -505,7 +505,12 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
            * a write is announced. Without that gate this would post "TP2
            * banked" every fifteen minutes.
            */
-          if (await advanceTrade({ id: trade.id, targetsHit: outcome.targetsHit }, env)) {
+          if (
+            await advanceTrade(
+              { id: trade.id, targetsHit: outcome.targetsHit, bankedPips: outcome.bankedPips },
+              env,
+            )
+          ) {
             advanced++;
             const total = Array.isArray(trade.targets) && trade.targets.length > 0 ? trade.targets.length : 1;
             announcements.push(formatProgress(trade, outcome.targetsHit, total));

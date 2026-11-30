@@ -337,7 +337,26 @@ export function History() {
                 </thead>
                 <tbody>
                   {shown.map((s) => {
-                    const r = RESULT[s.result] ?? RESULT.open;
+                    /**
+                     * A running trade that has banked a target is shown as
+                     * the winner it already is, not as a plain OPEN.
+                     *
+                     * Once a target fills the exit rule records the trade as
+                     * tp<n> whatever happens to the remainder, so "TP1 ·
+                     * RUNNING" is a statement of fact rather than a hope —
+                     * and the pips beside it are money already out of the
+                     * market, not an unrealised mark.
+                     */
+                    const bankedOpen = s.result === 'open' && (s.targets_hit ?? 0) > 0;
+                    const r = bankedOpen
+                      ? {
+                          label: `TP${s.targets_hit} · RUNNING`,
+                          tone: 'pos',
+                          hint: `${s.targets_hit} of ${s.targets?.length ?? 3} targets banked; the rest is still in the market`,
+                        }
+                      : (RESULT[s.result] ?? RESULT.open);
+                    /** Realised pips: banked while open, final once closed. */
+                    const shownPips = bankedOpen ? s.banked_pips : s.result_pips;
                     return (
                       <tr key={s.id}>
                         <td className="muted">{stamp(s.bar_time)}</td>
@@ -384,9 +403,10 @@ export function History() {
                         </td>
                         <td className="num muted">{s.stop_pips === null ? '—' : s.stop_pips.toFixed(1)}</td>
                         <td
-                          className={`num ${(s.result_pips ?? 0) > 0 ? 'pos' : (s.result_pips ?? 0) < 0 ? 'neg' : 'muted'}`}
+                          className={`num ${(shownPips ?? 0) > 0 ? 'pos' : (shownPips ?? 0) < 0 ? 'neg' : 'muted'}`}
+                          title={bankedOpen ? 'Realised on the closed fraction; the rest is still running' : undefined}
                         >
-                          {pips(s.result_pips)}
+                          {pips(shownPips)}
                         </td>
                       </tr>
                     );

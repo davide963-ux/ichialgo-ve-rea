@@ -28,6 +28,12 @@ export interface ActiveSignal {
   targets: number[] | null;
   /** How many of the three have already banked a third of the position. */
   targets_hit: number | null;
+  /**
+   * Pips already realised on the closed fraction. Null until a target
+   * banks. This is money out, not an unrealised mark: the fraction it
+   * belongs to is no longer in the market.
+   */
+  banked_pips: number | null;
   break_even: number | null;
   entry_type: string | null;
   bar_time: number;
@@ -88,6 +94,7 @@ export const toActiveSignal = (r: Record<string, unknown>): ActiveSignal => ({
   targets_hit: n(r.targets_hit),
   break_even: n(r.break_even),
   entry_type: r.entry_type == null ? null : String(r.entry_type),
+  banked_pips: n(r.banked_pips),
   bar_time: n(r.bar_time) ?? 0,
 });
 

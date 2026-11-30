@@ -404,6 +404,61 @@ run('db.mjs against PostgreSQL', () => {
     });
   });
 
+  describe('a running trade that has banked a target counts as a win', () => {
+    /**
+     * Once a target fills, the exit rule records the trade as tp<n>
+     * whatever happens to the remainder — a stop on the rest still reads
+     * tp1, never sl. So the win/loss question is already answered and only
+     * the size is open.
+     */
+    it('counts it in won, and keeps tp for finished winners only', async () => {
+      await recordSignals([row(), row({ id: 'b', symbol: 'EUR/USD', bar_time: 1_700_003_600 })], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 7 }, env);
+
+      const [st] = await signalStats(env);
+      expect(Number(st.open)).toBe(2);
+      expect(Number(st.open_winning)).toBe(1);
+      expect(Number(st.won)).toBe(1);
+      // Still zero: nothing has FINISHED as a winner yet.
+      expect(Number(st.tp)).toBe(0);
+    });
+
+    it('adds the banked pips while open and the final pips once closed, never both', async () => {
+      // result_pips on a closed trade already includes what was banked on
+      // the way, so adding banked_pips too would double-count every
+      // scaled-out trade.
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 7 }, env);
+      expect(Number((await signalStats(env))[0].net_pips)).toBeCloseTo(7, 6);
+
+      await closeTrade(
+        { id: row().id, result: 'tp2', exitPrice: 1.102, exitAt: 1_700_007_200, barsHeld: 2, resultPips: 25, targetsHit: 2 },
+        env,
+      );
+      const [after] = await signalStats(env);
+      expect(Number(after.net_pips)).toBeCloseTo(25, 6);
+      expect(Number(after.open_winning)).toBe(0);
+      expect(Number(after.won)).toBe(1);
+      expect(Number(after.tp)).toBe(1);
+    });
+
+    it('leaves a trade with nothing banked undecided', async () => {
+      await recordSignals([row()], env);
+      const [st] = await signalStats(env);
+      expect(Number(st.won)).toBe(0);
+      expect(Number(st.open_winning)).toBe(0);
+      expect(Number(st.net_pips)).toBe(0);
+    });
+
+    it('stores the banked pips on the open row for the page to read', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 12.5 }, env);
+      const [open] = await openTrades(env);
+      expect(Number(open.banked_pips)).toBeCloseTo(12.5, 6);
+      expect(Number(open.targets_hit)).toBe(2);
+    });
+  });
+
   describe('countSignalsSince — the dashboard\'s "signals today"', () => {
     it('is zero, not an error, when nothing has been recorded', async () => {
       expect(await countSignalsSince(0, env)).toBe(0);
@@ -551,27 +606,23 @@ run('migrating a database that already holds the old strategy’s rows', () => {
        )`,
     );
 
-    // 3. The change — both later migrations, in order.
-    const ran = await migrate(
-      [
-        { name: '0001_signals.sql', text: read('0001_signals.sql') },
-        { name: '0002_ichimoku.sql', text: read('0002_ichimoku.sql') },
-        { name: '0003_strategies.sql', text: read('0003_strategies.sql') },
-        { name: '0004_one_system.sql', text: read('0004_one_system.sql') },
-        { name: '0005_break_even.sql', text: read('0005_break_even.sql') },
-        { name: '0006_break_even_lock.sql', text: read('0006_break_even_lock.sql') },
-        { name: '0007_three_targets.sql', text: read('0007_three_targets.sql') },
-      ],
-      env,
+    /**
+     * 3. The change — every later migration, read from disk in order.
+     *
+     * Derived rather than listed. A hardcoded list builds a schema frozen
+     * at whatever was current when the test was written, and the reads
+     * below then name columns the table does not have. The wipe is left
+     * out because this test is about the old rows SURVIVING, and 0008
+     * deletes them by design; it has its own tests.
+     */
+    const later = readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql') && f !== '0008_wipe_signals.sql')
+      .sort()
+      .map((name) => ({ name, text: read(name) }));
+    const ran = await migrate(later, env);
+    expect(ran, 'only the new migrations should apply').toEqual(
+      later.map((f) => f.name).filter((n) => n !== '0001_signals.sql'),
     );
-    expect(ran, 'only the new migrations should apply').toEqual([
-      '0002_ichimoku.sql',
-      '0003_strategies.sql',
-      '0004_one_system.sql',
-      '0005_break_even.sql',
-      '0006_break_even_lock.sql',
-      '0007_three_targets.sql',
-    ]);
 
     // The observation survived: a ticket and a result are still a ticket and
     // a result whatever indicator produced them.
@@ -674,9 +725,22 @@ run('wiping the stored signals', () => {
   });
 
   const read = (name) => readFileSync(join(migrationsDir, name), 'utf8');
-  const chain = (upTo) =>
+
+  /** The one migration that changes DATA rather than shape. */
+  const WIPE = '0008_wipe_signals.sql';
+
+  /**
+   * Every migration on disk, with the wipe withheld until asked for.
+   *
+   * It used to be "every file up to this name", which built a schema frozen
+   * at 0008 — so the moment a later migration added a column, the reads in
+   * these tests named a column their table did not have. Deriving the list
+   * instead means a new migration is exercised here the day it lands, which
+   * is the only way this stays a test of production's schema.
+   */
+  const chain = (includeWipe) =>
     readdirSync(migrationsDir)
-      .filter((f) => f.endsWith('.sql') && f <= upTo)
+      .filter((f) => f.endsWith('.sql') && (includeWipe || f !== WIPE))
       .sort()
       .map((name) => ({ name, text: read(name) }));
 
@@ -692,8 +756,8 @@ run('wiping the stored signals', () => {
   });
 
   it('empties the table and keeps a copy of what it removed', async () => {
-    // Everything up to but NOT including the wipe.
-    await migrate(chain('0007_three_targets.sql'), env);
+    // Every schema migration, but NOT the wipe.
+    await migrate(chain(false), env);
 
     await recordSignals(
       [row({ id: 'a' }), row({ id: 'b', bar_time: 1_700_000_100, result: 'tp2' })],
@@ -701,8 +765,8 @@ run('wiping the stored signals', () => {
     );
     expect(await recentSignals({}, env)).toHaveLength(2);
 
-    const ran = await migrate(chain('0008_wipe_signals.sql'), env);
-    expect(ran).toEqual(['0008_wipe_signals.sql']);
+    const ran = await migrate(chain(true), env);
+    expect(ran).toEqual([WIPE]);
 
     // Nothing left to read, and nothing left open for the resolver to carry.
     expect(await recentSignals({}, env)).toEqual([]);
@@ -721,7 +785,7 @@ run('wiping the stored signals', () => {
   it('never runs a second time, whatever else is deployed after it', async () => {
     await recordSignals([row({ id: 'after-the-wipe' })], env);
 
-    const again = await migrate(chain('0008_wipe_signals.sql'), env);
+    const again = await migrate(chain(true), env);
     expect(again, 'the wipe must not re-apply').toEqual([]);
     expect((await recentSignals({}, env)).map((r) => r.id)).toEqual(['after-the-wipe']);
   });
