@@ -1218,6 +1218,15 @@ authoritative answer to "what is new?", and it is the set that gets
 announced. `scanner.e2e.test.mjs` scans the same window twice against a real
 Postgres and requires the second run to announce no entries.
 
+**Banked targets are announced while the trade is still running**, which is
+arguably the most useful message the system sends: it is the moment a trade
+stops being able to lose. The resolver replays each open trade from its entry
+bar on every scan, so it reports the same "two targets banked" on every run —
+which is why `advanceTrade` writes only when the trade has gone further than
+the row has ever been, and only a write is announced. Without that gate the
+same message would arrive every fifteen minutes. `targets_hit` on the open
+row is what the header card reads to say "TP2 banked".
+
 Closures are announced too, from the `closeTrade` return value, which is
 falsy for a row that was already closed — so a trade cannot be announced
 twice either. Without them the phone fills with entries and no outcomes,

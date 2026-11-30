@@ -77,8 +77,8 @@ import {
 } from './strategy.bundle.mjs';
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
-import { closeTrade, finishRun, openTrades, recordSignals, startRun } from './db.mjs';
-import { formatResolution, formatSignal, notify } from './notify.mjs';
+import { advanceTrade, closeTrade, finishRun, openTrades, recordSignals, startRun } from './db.mjs';
+import { formatProgress, formatResolution, formatSignal, notify } from './notify.mjs';
 
 /**
  * Bars to fetch per pair.
@@ -338,7 +338,7 @@ export function resolveOpenTrade(trade, candles) {
      */
     const oldest = candles[0]?.time;
     if (oldest !== undefined && barTime < oldest) {
-      return { result: 'expired', exitPrice: null, exitAt: null, barsHeld: null, resultPips: null };
+      return { done: true, result: 'expired', exitPrice: null, exitAt: null, barsHeld: null, targetsHit: 0, resultPips: null };
     }
     return null;
   }
@@ -395,6 +395,7 @@ export function resolveOpenTrade(trade, candles) {
 
     if (!stepped.done) continue;
     return {
+      done: true,
       // How FAR it got. Any target at all is a win, so a trade that banked
       // tp1 and had the rest stopped is recorded as tp1, not as a stop-out.
       result: hit > 0 ? `tp${hit}` : last.at,
@@ -405,7 +406,22 @@ export function resolveOpenTrade(trade, candles) {
       resultPips: banked,
     };
   }
-  return null;
+
+  /**
+   * Still running — and that is NOT nothing to report.
+   *
+   * This used to return null here, which threw away the one thing the loop
+   * had just worked out: how many targets the trade has already banked. A
+   * trade that took TP1 and TP2 and is running for TP3 is two thirds closed
+   * and already a winner, and the stored row said `targets_hit: null` the
+   * whole way — so the card read "no target yet", the history showed
+   * nothing, and no message was ever sent. The progress was recomputed and
+   * discarded on every single scan.
+   *
+   * `null` is now reserved for "cannot say" — the entry bar is not in the
+   * window — which is a different statement from "nothing has happened yet".
+   */
+  return { done: false, targetsHit: hit, bankedPips: banked };
 }
 
 /**
@@ -426,6 +442,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
   const perPair = {};
   let recorded = 0;
   let resolved = 0;
+  /** Targets banked on trades that are still running. */
+  let advanced = 0;
   let scanned = 0;
   /**
    * Signals dropped because the database still held an open trade for that
@@ -470,12 +488,28 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       // ── resolve what is already running ───────────────────────────────
       for (const trade of openBySymbol.get(symbol) ?? []) {
         const outcome = resolveOpenTrade(trade, candles);
-        // closeTrade returns falsy if the row was already closed, so this
-        // gate is what stops a trade being announced twice.
-        if (outcome && (await closeTrade({ id: trade.id, ...outcome }, env))) {
-          resolved++;
-          closedThisRun.add(trade.id);
-          announcements.push(formatResolution(trade, outcome));
+        if (outcome?.done) {
+          // closeTrade returns falsy if the row was already closed, so this
+          // gate is what stops a trade being announced twice.
+          if (await closeTrade({ id: trade.id, ...outcome }, env)) {
+            resolved++;
+            closedThisRun.add(trade.id);
+            announcements.push(formatResolution(trade, outcome));
+          }
+        } else if (outcome && outcome.targetsHit > 0) {
+          /**
+           * Running, with at least one target banked. The resolver says so
+           * on EVERY scan from here until the trade closes, so the database
+           * decides whether this is news: advanceTrade only writes when the
+           * trade has gone further than the row has ever recorded, and only
+           * a write is announced. Without that gate this would post "TP2
+           * banked" every fifteen minutes.
+           */
+          if (await advanceTrade({ id: trade.id, targetsHit: outcome.targetsHit }, env)) {
+            advanced++;
+            const total = Array.isArray(trade.targets) && trade.targets.length > 0 ? trade.targets.length : 1;
+            announcements.push(formatProgress(trade, outcome.targetsHit, total));
+          }
         }
       }
 
@@ -596,6 +630,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     scanned,
     recorded,
     resolved,
+    /** Targets banked this run on trades that are still open. */
+    advanced,
     blockedByOpen,
     /** Echoed so a run log says which history it belongs to. */
     signalsFrom: cfg.signalsFrom,

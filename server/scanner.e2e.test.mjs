@@ -21,7 +21,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { migrate, recentSignals, resetClient, setDriver } from './db.mjs';
+import { migrate, openTrades, recentSignals, resetClient, setDriver } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
 import { runScan } from './scanner.mjs';
 
@@ -475,5 +475,83 @@ run('runScan end to end', () => {
     expect(out.notified.failed).toBe(out.recorded);
     expect(out.notified.sent).toBe(0);
     expect(await recentSignals({ limit: 1000 }, env)).toHaveLength(out.recorded);
+  });
+
+  /**
+   * A TARGET BANKED MID-TRADE IS NEWS ONCE, NOT EVERY FIFTEEN MINUTES.
+   *
+   * The resolver replays every open trade from its entry bar on each run,
+   * so it reports the same banked targets on every scan until the trade
+   * closes. Before this, that progress was thrown away entirely: a trade
+   * two thirds out and running for its last target stored `targets_hit`
+   * null, the card said "no target yet", and nothing was ever sent.
+   *
+   * Storing it naively would swap one bug for a louder one — the same
+   * "TP2 banked" on repeat. So the database decides: advanceTrade writes
+   * only when the trade has gone further than the row has ever been, and
+   * only a write is announced.
+   *
+   * The partial state is CONSTRUCTED from the fixture's own prices rather
+   * than hoped for. A first attempt at this test just scanned a wider
+   * window and asserted "if anything advanced…", which passed while
+   * advancing nothing — a test that asserts nothing passes every time.
+   */
+  it('announces a banked target once, and stores it on the open row', async () => {
+    window = { from: 0, to: 300 };
+    const notifyEnv = { ...env, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '42' };
+    await runScan({ env: notifyEnv, now: Date.now() });
+
+    const [trade] = await openTrades(env);
+    expect(trade, 'the fixture must leave a trade open to advance').toBeTruthy();
+
+    // Place this trade's levels against what the window ACTUALLY did, so
+    // exactly two targets are reached and neither the stop nor the third is.
+    const entryIdx = candles.findIndex((c) => c.time === Number(trade.bar_time));
+    const after = candles.slice(entryIdx + 1, 300);
+    expect(after.length, 'the trade must have bars after its entry').toBeGreaterThan(5);
+
+    const long = trade.direction === 'LONG';
+    const entry = Number(trade.entry);
+    const best = long ? Math.max(...after.map((c) => c.high)) : Math.min(...after.map((c) => c.low));
+    const worst = long ? Math.min(...after.map((c) => c.low)) : Math.max(...after.map((c) => c.high));
+    const reach = best - entry; // signed: positive for a long, negative for a short
+    expect(Math.abs(reach), 'the window must move in the trade\'s favour').toBeGreaterThan(0);
+
+    const far = Math.abs(reach) * 2;
+    const targets = [entry + reach * 0.3, entry + reach * 0.6, long ? best + far : best - far];
+    const stop = long ? worst - far : worst + far;
+
+    /**
+     * break_even is cleared: with it set, the stop follows price up and the
+     * last third gets taken out at break-even, closing the trade — which is
+     * a different outcome from the one under test.
+     */
+    await pool.query(
+      `update signals set targets = $1::jsonb, take_profit = $2, stop_loss = $3,
+                          break_even = null, break_even_stop = null
+        where id = $4`,
+      [JSON.stringify(targets), targets[2], stop, trade.id],
+    );
+
+    sent.length = 0;
+    const second = await runScan({ env: notifyEnv, now: Date.now() });
+
+    // Two targets banked, trade still running.
+    expect(second.advanced).toBeGreaterThan(0);
+    const banked = sent.filter((m) => m.includes('banked') && m.includes('still running'));
+    expect(banked.length).toBe(second.advanced);
+    expect(banked.some((m) => m.includes(trade.symbol) && m.includes('TP2 banked'))).toBe(true);
+
+    // Stored on the OPEN row, which is what the card and the history read.
+    const stillOpen = (await openTrades(env)).find((t) => t.id === trade.id);
+    expect(stillOpen, 'the trade must still be open').toBeTruthy();
+    expect(Number(stillOpen.targets_hit)).toBe(2);
+
+    // Scan again over the same window: nothing has gone further, so nothing
+    // is news. This is the assertion that stops the fifteen-minute repeat.
+    sent.length = 0;
+    const third = await runScan({ env: notifyEnv, now: Date.now() });
+    expect(third.advanced).toBe(0);
+    expect(sent.filter((m) => m.includes('still running'))).toEqual([]);
   });
 });

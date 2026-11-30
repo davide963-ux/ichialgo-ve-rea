@@ -35,6 +35,7 @@ import {
   resetClient,
   setDriver,
   signalStats,
+  advanceTrade,
   countSignalsSince,
   lastRun,
   startRun,
@@ -349,6 +350,58 @@ run('db.mjs against PostgreSQL', () => {
     const id = await startRun({}, env);
     const [r] = await pool.query('select source from scanner_runs where id = $1', [id]).then((x) => x.rows);
     expect(r.source).toBeNull();
+  });
+
+  describe('advanceTrade — banking a target on a running trade', () => {
+    it('writes the progress and says it moved', async () => {
+      await recordSignals([row()], env);
+      expect(await advanceTrade({ id: row().id, targetsHit: 2 }, env)).toBe(true);
+      const [stored] = await recentSignals({}, env);
+      expect(stored.targets_hit).toBe(2);
+      expect(stored.result).toBe('open');
+    });
+
+    /**
+     * THE GATE THAT STOPS A MESSAGE EVERY FIFTEEN MINUTES.
+     *
+     * The resolver replays each open trade from its entry bar on every
+     * scan, so it reports the same "two targets banked" on every run until
+     * the trade closes. Only a row that actually moved is news.
+     */
+    it('reports nothing the second time the same progress is offered', async () => {
+      await recordSignals([row()], env);
+      expect(await advanceTrade({ id: row().id, targetsHit: 2 }, env)).toBe(true);
+      expect(await advanceTrade({ id: row().id, targetsHit: 2 }, env)).toBe(false);
+    });
+
+    it('only ever moves forward', async () => {
+      // A run holding fewer candles can see fewer fills. It must not walk
+      // a trade backwards and then re-announce the target on the next run.
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 2 }, env);
+      expect(await advanceTrade({ id: row().id, targetsHit: 1 }, env)).toBe(false);
+      const [stored] = await recentSignals({}, env);
+      expect(stored.targets_hit).toBe(2);
+    });
+
+    it('refuses to touch a trade that has already closed', async () => {
+      // A resolved row carries its final targets_hit. Editing it afterwards
+      // would rewrite history that the stats already counted.
+      await recordSignals([row()], env);
+      await closeTrade(
+        { id: row().id, result: 'tp1', exitPrice: 1.102, exitAt: 1_700_007_200, barsHeld: 2, resultPips: 20, targetsHit: 1 },
+        env,
+      );
+      expect(await advanceTrade({ id: row().id, targetsHit: 3 }, env)).toBe(false);
+      const [stored] = await recentSignals({}, env);
+      expect(stored.targets_hit).toBe(1);
+    });
+
+    it('ignores a nonsense count rather than writing it', async () => {
+      await recordSignals([row()], env);
+      expect(await advanceTrade({ id: row().id, targetsHit: 0 }, env)).toBe(false);
+      expect(await advanceTrade({ id: row().id, targetsHit: NaN }, env)).toBe(false);
+    });
   });
 
   describe('countSignalsSince — the dashboard\'s "signals today"', () => {

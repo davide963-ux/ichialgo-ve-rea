@@ -198,14 +198,34 @@ describe('resolveOpenTrade', () => {
 
   it('leaves a trade open while price has decided nothing', () => {
     const candles = [bar(1000, 1.1, 1.1005, 1.0999, 1.1), bar(2000, 1.1, 1.1005, 1.0995, 1.1)];
-    expect(resolveOpenTrade(openTrade(), candles)).toBeNull();
+    // Not null: null is reserved for "cannot say". A running trade reports
+    // how far it has got, which is what lets a banked target be stored and
+    // announced before the trade finishes.
+    expect(resolveOpenTrade(openTrade(), candles)).toEqual({ done: false, targetsHit: 0, bankedPips: 0 });
+  });
+
+  it('reports targets already banked while the trade is still running', () => {
+    // THE BUG THIS FIXES: a trade two thirds out, running for its last
+    // target, used to report nothing at all — so the stored row said
+    // "no target yet" for as long as it stayed open, and nothing was sent.
+    const t = openTrade({ targets: [1.101, 1.102, 1.103], take_profit: 1.103 });
+    const candles = [
+      bar(1000, 1.1, 1.1, 1.1, 1.1),
+      bar(2000, 1.1, 1.1025, 1.0999, 1.102), // through TP1 and TP2
+      bar(3000, 1.102, 1.1025, 1.1015, 1.102), // still running
+    ];
+    const out = resolveOpenTrade(t, candles);
+    expect(out.done).toBe(false);
+    expect(out.targetsHit).toBe(2);
+    expect(out.bankedPips).toBeGreaterThan(0);
   });
 
   it('skips the entry bar, whose range is already behind the fill', () => {
     const { entry, take_profit } = { entry: 1.1, take_profit: 1.102 };
-    // The ENTRY bar reaches the target. It must not close the trade here.
+    // The ENTRY bar reaches the target. It must not close the trade here,
+    // and must not count that reach as a banked target either.
     const candles = [bar(1000, entry, take_profit + 0.001, entry, entry), bar(2000, entry, entry, entry, entry)];
-    expect(resolveOpenTrade(openTrade(), candles)).toBeNull();
+    expect(resolveOpenTrade(openTrade(), candles)).toEqual({ done: false, targetsHit: 0, bankedPips: 0 });
   });
 
   it('closes at the target and reports the gain in pips', () => {
@@ -254,6 +274,8 @@ describe('resolveOpenTrade', () => {
    * is over — expiring it would throw away a live trade on a bad response.
    */
   it('waits, rather than expiring, when the window starts after the entry bar', () => {
+    // Still null, and now that means something precise: not "nothing
+    // happened" but "this run holds no candles that could say".
     expect(resolveOpenTrade(openTrade({ bar_time: 9999 }), [bar(1000, 1.1, 1.1, 1.1, 1.1)])).toBeNull();
   });
 

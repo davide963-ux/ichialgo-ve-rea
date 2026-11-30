@@ -143,6 +143,26 @@ export function formatResolution(trade, outcome) {
 }
 
 /**
+ * A target banked on a trade that is still running.
+ *
+ * Worth its own message, and arguably the most useful one the system
+ * sends: it is the moment a trade stops being able to lose. A banked
+ * target cannot be given back, so "TP2 banked" means two thirds of the
+ * position is out in profit and the rest is riding a stop that the
+ * break-even rule has long since moved. Hearing that only at the close
+ * would mean hearing it hours late, or never, if the last third drifts.
+ */
+export function formatProgress(trade, targetsHit, totalTargets) {
+  const left = totalTargets - targetsHit;
+  return [
+    `🎯 ${trade.symbol} ${String(trade.direction).toUpperCase()} · TP${targetsHit} banked`,
+    left > 0
+      ? `${targetsHit} of ${totalTargets} targets out · still running for TP${targetsHit + 1}`
+      : `${targetsHit} of ${totalTargets} targets out`,
+  ].join('\n');
+}
+
+/**
  * Send one message. Resolves to `{ ok }`, or `{ ok: false, error }`.
  *
  * Never throws, never retries. A retry here would double the time the scan

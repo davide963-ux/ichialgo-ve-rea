@@ -489,6 +489,40 @@ export async function signalStats(env = process.env, strategies = STRATEGIES) {
 }
 
 /**
+ * Bank a target on a trade that is STILL RUNNING.
+ *
+ * WHY THE DATABASE DECIDES WHETHER THIS IS NEWS
+ * ─────────────────────────────────────────────
+ * The resolver replays every open trade from its entry bar on every scan,
+ * so it reports "two targets banked" on every run until the trade closes.
+ * Taking that at face value would announce TP2 every fifteen minutes.
+ *
+ * The `coalesce(targets_hit, 0) < n` clause makes the UPDATE itself the
+ * test: it matches only when this is genuinely further than the row has
+ * ever been, and the row count says whether anything moved. Same discipline
+ * as `recordSignals` returning the ids that actually inserted — what is new
+ * is whatever the database accepted, never what the detector recomputed.
+ *
+ * It can only ever move forward, so a short candle window that sees fewer
+ * fills than a previous run cannot walk a trade backwards.
+ *
+ * `result = 'open'` keeps it off closed rows: a trade that has already
+ * resolved has a final targets_hit and must not be edited afterwards.
+ */
+export async function advanceTrade({ id, targetsHit }, env = process.env) {
+  if (!Number.isFinite(targetsHit) || targetsHit <= 0) return false;
+  const q = sql(env);
+  const rows = await q`
+    update signals
+       set targets_hit = ${targetsHit}
+     where id = ${id}
+       and result = 'open'
+       and coalesce(targets_hit, 0) < ${targetsHit}
+    returning id`;
+  return rows.length > 0;
+}
+
+/**
  * How many signals this strategy has recorded since a moment.
  *
  * `since` is epoch SECONDS and comes from the caller, because "today" is the
