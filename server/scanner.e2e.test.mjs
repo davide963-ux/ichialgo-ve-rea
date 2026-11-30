@@ -441,7 +441,9 @@ run('runScan end to end', () => {
      */
     const entriesAgain = sent.filter((m) => m.includes('entry '));
     expect(entriesAgain).toEqual([]);
-    expect(sent.every((m) => m.includes('closed at'))).toBe(true);
+    // Everything it DOES say is about a trade moving on: a closure, or a
+    // target banked on one still running. Neither re-announces an entry.
+    expect(sent.every((m) => m.includes('closed at') || m.includes('banked'))).toBe(true);
   });
 
   it('runs the scan normally when no notifier is configured', async () => {
