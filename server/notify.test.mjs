@@ -14,7 +14,16 @@
  * scanner.e2e.test.mjs against a real database.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { formatResolution, formatSignal, notify, notifyConfig, priceOf, sendTelegram } from './notify.mjs';
+import {
+  formatProgress,
+  formatResolution,
+  formatSignal,
+  notify,
+  notifyConfig,
+  priceOf,
+  riskReward,
+  sendTelegram,
+} from './notify.mjs';
 
 const CFG = { enabled: true, botToken: 'bot-token', chatId: '42' };
 
@@ -62,71 +71,98 @@ describe('priceOf', () => {
 });
 
 describe('formatSignal', () => {
-  it('leads with the pair, direction and which entry opened it', () => {
-    expect(formatSignal(signalRow())).toContain('🟢 EUR/USD LONG · PULLBACK');
-    expect(formatSignal(signalRow({ direction: 'short', entry_type: 'breakout' }))).toContain(
-      '🔴 EUR/USD SHORT · KUMO BREAK',
-    );
-    expect(formatSignal(signalRow({ entry_type: 'retest' }))).toContain('🟢 EUR/USD LONG · KUMO RETEST');
+  it('follows the signal template, in order', () => {
+    const t = formatSignal(signalRow()).split('\n');
+    expect(t[0]).toBe('\u{1F6A8} FOREX SIGNAL');
+    expect(t).toContain('\u{1F4CA} Pair: EUR/USD');
+    expect(t).toContain('\u{1F7E2} Direction: BUY');
+    expect(t).toContain('\u23F1 Timeframe: M30');
+    expect(t).toContain('\u{1F3AF} ENTRY ZONE');
+    expect(t).toContain('\u{1F6D1} STOP LOSS');
+    expect(t).toContain('\u{1F4B0} TAKE PROFIT LEVELS');
+  });
+
+  it('reads BUY and SELL, not LONG and SHORT', () => {
+    expect(formatSignal(signalRow())).toContain('Direction: BUY');
+    expect(formatSignal(signalRow({ direction: 'short' }))).toContain('Direction: SELL');
+    expect(formatSignal(signalRow({ direction: 'short' }))).toContain('\u{1F534}');
+  });
+
+  it("writes the timeframe the way a trader reads it", () => {
+    // Stored '30M' and '1H'; shown M30 and H1.
+    expect(formatSignal(signalRow({ timeframe: '30M' }))).toContain('Timeframe: M30');
+    expect(formatSignal(signalRow({ timeframe: '1H' }))).toContain('Timeframe: H1');
+    expect(formatSignal(signalRow({ timeframe: '4H' }))).toContain('Timeframe: H4');
   });
 
   it('carries every level needed to place the trade', () => {
     const t = formatSignal(signalRow());
-    expect(t).toContain('entry 1.16941');
-    expect(t).toContain('SL    1.16712');
-    expect(t).toContain('1.17170 / 1.17399 / 1.17628');
-    expect(t).toContain('a third of the position at each');
+    expect(t).toContain('1.16941');
+    expect(t).toContain('1.16712');
+    expect(t).toContain('\u{1F947} TP1: 1.17170');
+    expect(t).toContain('\u{1F948} TP2: 1.17399');
+    expect(t).toContain('\u{1F949} TP3: 1.17628');
   });
 
-  it('shows the risk as a negative, because it is a loss', () => {
-    // stop_pips is stored unsigned; a bare "22.9 pip" next to a stop reads
-    // like a gain at a glance on a phone.
-    expect(formatSignal(signalRow())).toContain('(−22.9 pip)');
+  it('derives the risk/reward from the ticket rather than stating it', () => {
+    // Targets at 1R/2R/3R today, but a hardcoded "1:3" would go on saying
+    // it after someone changed the configuration.
+    expect(riskReward(1.0845, 1.0825, [1.086, 1.087, 1.0885])).toBe('1:2');
+    expect(riskReward(1.1, 1.099, [1.101, 1.102, 1.103])).toBe('1:3');
+    expect(riskReward(1.1, 1.099, [1.1025])).toBe('1:2.5');
   });
 
-  it('states the break-even rule in prices, not as a rule name', () => {
-    expect(formatSignal(signalRow())).toContain('stop to 1.16951 once price reaches 1.17041');
+  it('has no risk/reward to state when the ticket is unusable', () => {
+    expect(riskReward(1.1, 1.1, [1.102])).toBeNull();
+    expect(riskReward(1.1, 1.099, [])).toBeNull();
+    expect(formatSignal(signalRow({ targets: [] }))).not.toContain('RISK/REWARD');
   });
 
-  it('omits the break-even line when the trade has none', () => {
-    expect(formatSignal(signalRow({ break_even: null }))).not.toContain('BE');
+  it('names the entry that fired, in the strategy line', () => {
+    expect(formatSignal(signalRow())).toContain('Strategy: Ichimoku \u2014 Kijun/Tenkan pullback');
+    expect(formatSignal(signalRow({ entry_type: 'breakout' }))).toContain('Ichimoku \u2014 Kumo breakout');
+  });
+
+  it('dates the signal from its bar, in UTC', () => {
+    // Not the moment the message was built: a catch-up run must not date a
+    // signal to when it was noticed.
+    expect(formatSignal(signalRow({ bar_time: 1_796_083_200 }))).toContain('\u{1F4C5} Date: 1 Dec 2026');
   });
 
   it('quotes a yen signal in yen precision throughout', () => {
-    const t = formatSignal(signalRow({ symbol: 'USD/JPY', entry: 155.42, stop_loss: 155.19, targets: [155.65], break_even: null }));
-    expect(t).toContain('entry 155.420');
-    expect(t).toContain('SL    155.190');
+    const t = formatSignal(
+      signalRow({ symbol: 'USD/JPY', entry: 155.42, stop_loss: 155.19, targets: [155.65] }),
+    );
+    expect(t).toContain('155.420');
+    expect(t).toContain('155.190');
     expect(t).not.toContain('155.42000');
+  });
+
+  it('closes with the risk warning', () => {
+    expect(formatSignal(signalRow())).toContain('Never risk more than you can afford to lose.');
   });
 
   it('contains no Markdown or HTML Telegram could reject', () => {
     // The message is sent WITHOUT parse_mode precisely so this can never
     // bite, but an accidental '*' or '_' would still read as noise.
-    const t = formatSignal(signalRow());
-    expect(t).not.toMatch(/[*_`<>]/);
+    expect(formatSignal(signalRow())).not.toMatch(/[*_`<>]/);
   });
 });
 
-describe('formatResolution', () => {
-  const trade = { symbol: 'EUR/USD', direction: 'long' };
+describe('formatProgress', () => {
+  const trade = { symbol: 'EUR/USD', direction: 'LONG', banked_pips: 25 };
 
-  it('counts every banked target as a win', () => {
-    // A banked target cannot be given back, so TP1 with the remainder
-    // stopped is a win and must not read as a loss.
-    for (const r of ['tp1', 'tp2', 'tp3']) {
-      expect(formatResolution(trade, { result: r, resultPips: 12, exitPrice: 1.17 })).toContain('✅');
-    }
-    expect(formatResolution(trade, { result: 'tp3', resultPips: 60, exitPrice: 1.176 })).toContain('all three banked');
+  it('says which target and what it is worth', () => {
+    const t = formatProgress(trade, 2, 3);
+    expect(t).toContain('TARGET HIT');
+    expect(t).toContain('\u{1F948} TP2 banked');
+    expect(t).toContain('+25.0 pips');
+    expect(t).toContain('Still running for TP3.');
   });
 
-  it('distinguishes a stop from a break-even stop', () => {
-    expect(formatResolution(trade, { result: 'sl', resultPips: -22.9, exitPrice: 1.16712 })).toContain('stopped out');
-    expect(formatResolution(trade, { result: 'be', resultPips: 1, exitPrice: 1.16951 })).toContain('break-even');
-  });
-
-  it('signs the pips', () => {
-    expect(formatResolution(trade, { result: 'sl', resultPips: -22.9, exitPrice: 1.1 })).toContain('−22.9 pip');
-    expect(formatResolution(trade, { result: 'tp1', resultPips: 22.9, exitPrice: 1.1 })).toContain('+22.9 pip');
+  it('does not promise another target when there is none left', () => {
+    expect(formatProgress(trade, 3, 3)).toContain('All targets banked.');
+    expect(formatProgress(trade, 3, 3)).not.toContain('Still running');
   });
 });
 

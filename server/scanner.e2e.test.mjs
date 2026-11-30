@@ -421,7 +421,7 @@ run('runScan end to end', () => {
     // One message per row that genuinely went in.
     expect(first.notified).toEqual({ enabled: true, sent: first.recorded, failed: 0 });
     expect(sent).toHaveLength(first.recorded);
-    expect(sent[0]).toContain('EUR/USD');
+    expect(sent[0]).toContain('FOREX SIGNAL');
 
     sent.length = 0;
     const second = await runScan({ env: notifyEnv, now: Date.now() });
@@ -439,11 +439,15 @@ run('runScan end to end', () => {
      * 'closed at'. Splitting on that is what makes this assertion about
      * re-announcement rather than about volume.
      */
-    const entriesAgain = sent.filter((m) => m.includes('entry '));
+    const entriesAgain = sent.filter((m) => m.includes('FOREX SIGNAL'));
     expect(entriesAgain).toEqual([]);
     // Everything it DOES say is about a trade moving on: a closure, or a
     // target banked on one still running. Neither re-announces an entry.
-    expect(sent.every((m) => m.includes('closed at') || m.includes('banked'))).toBe(true);
+    expect(
+      sent.every(
+        (m) => m.includes('TRADE CLOSED') || m.includes('TRADE EXPIRED') || m.includes('TARGET HIT'),
+      ),
+    ).toBe(true);
   });
 
   it('runs the scan normally when no notifier is configured', async () => {
@@ -540,7 +544,8 @@ run('runScan end to end', () => {
 
     // Two targets banked, trade still running.
     expect(second.advanced).toBeGreaterThan(0);
-    const banked = sent.filter((m) => m.includes('banked') && m.includes('still running'));
+    // Match on the message HEADER, which is stable across wording changes.
+    const banked = sent.filter((m) => m.includes('TARGET HIT'));
     expect(banked.length).toBe(second.advanced);
     expect(banked.some((m) => m.includes(trade.symbol) && m.includes('TP2 banked'))).toBe(true);
 
@@ -554,6 +559,6 @@ run('runScan end to end', () => {
     sent.length = 0;
     const third = await runScan({ env: notifyEnv, now: Date.now() });
     expect(third.advanced).toBe(0);
-    expect(sent.filter((m) => m.includes('still running'))).toEqual([]);
+    expect(sent.filter((m) => m.includes('TARGET HIT'))).toEqual([]);
   });
 });

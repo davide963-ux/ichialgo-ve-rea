@@ -279,7 +279,7 @@ run('closeByHand against PostgreSQL', () => {
       const { sent } = await withTelegram((e) =>
         closeByHand({ id: row().id, result: 'sl', exitPrice: 1.099 }, e),
       );
-      expect(sent[0]).toContain('stopped out');
+      expect(sent[0]).toContain('STOP LOSS');
     });
 
     /**

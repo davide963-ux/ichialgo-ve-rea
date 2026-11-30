@@ -75,52 +75,146 @@ const pipText = (v) => {
   const n = Number(v);
   if (!Number.isFinite(n)) return '—';
   // A real minus sign, not a hyphen: these are read on a phone.
-  return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(1)} pip`;
+  return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n).toFixed(1)} pips`;
 };
 
-const ENTRY_LABEL = { breakout: 'KUMO BREAK', pullback: 'PULLBACK', retest: 'KUMO RETEST' };
+/** How the entry reads in a message. */
+const ENTRY_LABEL = { breakout: 'Kumo breakout', pullback: 'Kijun/Tenkan pullback' };
+
+/** A rule in the message's own width. */
+const RULE = '\u2501'.repeat(18);
+
+/** Medals, so a reader can tell the targets apart at a glance. */
+const MEDALS = ['\ud83e\udd47', '\ud83e\udd48', '\ud83e\udd49'];
 
 /**
- * A new signal, as a message.
+ * Timeframes in the convention a trader reads: H1, not 1H.
+ *
+ * The app stores them the other way round and always has — changing that
+ * would touch the router, the fixtures and every stored row — so the flip
+ * happens here, at the one place a person sees them.
+ */
+const TF_LABEL = { '30M': 'M30', '1H': 'H1', '4H': 'H4', '1D': 'D1' };
+const timeframeOf = (tf) => TF_LABEL[tf] ?? String(tf ?? '');
+
+/** BUY / SELL rather than LONG / SHORT, which is how a signal reads. */
+const sideOf = (direction) => (String(direction).toUpperCase() === 'LONG' ? 'BUY' : 'SELL');
+const markOf = (direction) => (String(direction).toUpperCase() === 'LONG' ? '\ud83d\udfe2' : '\ud83d\udd34');
+
+/**
+ * Reward against risk, from the levels actually on the ticket.
+ *
+ * Measured to the FURTHEST target, because that is the whole move the trade
+ * is set up for. It is derived rather than stated: the targets sit at 1R, 2R
+ * and 3R by configuration today, but a message that hardcoded "1:3" would go
+ * on saying it after someone changed the configuration.
+ */
+export function riskReward(entry, stop, targets) {
+  const risk = Math.abs(Number(entry) - Number(stop));
+  const list = Array.isArray(targets) ? targets.map(Number).filter(Number.isFinite) : [];
+  const furthest = list.length > 0 ? list[list.length - 1] : null;
+  if (!Number.isFinite(risk) || risk === 0 || furthest === null) return null;
+  const r = Math.abs(furthest - Number(entry)) / risk;
+  if (!Number.isFinite(r)) return null;
+  // One decimal, but no trailing '.0' — "1:3" reads better than "1:3.0".
+  return `1:${r.toFixed(1).replace(/\.0$/, '')}`;
+}
+
+const dateOf = (barTime) =>
+  new Date(Number(barTime) * 1000).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+
+/**
+ * A new signal, in the template the group reads.
  *
  * Deliberately PLAIN TEXT — no Markdown, no HTML parse_mode. Telegram
  * rejects a whole message whose markup it cannot parse, so a stray
  * underscore or asterisk in a future field would not garble the message, it
- * would silently fail to deliver it. Nothing here needs bold enough to risk
- * that.
+ * would silently fail to deliver it. The structure comes from emoji and
+ * rules instead, which cannot fail that way.
  *
  * `row` is the database row shape built by `signalRow`, so this formats what
  * was actually STORED rather than what the detector said — if those ever
  * disagree, the message matches the history page.
  */
 export function formatSignal(row) {
-  const dir = String(row.direction).toUpperCase();
-  const mark = dir === 'LONG' ? '🟢' : '🔴';
-  const kind = ENTRY_LABEL[row.entry_type] ?? String(row.entry_type ?? '').toUpperCase();
   const targets = Array.isArray(row.targets) ? row.targets : [];
+  const rr = riskReward(row.entry, row.stop_loss, targets);
 
   const lines = [
-    `${mark} ${row.symbol} ${dir}${kind ? ` · ${kind}` : ''}`,
-    `entry ${priceOf(row.symbol, row.entry)}`,
-    `SL    ${priceOf(row.symbol, row.stop_loss)}  (${pipText(-Math.abs(Number(row.stop_pips)))})`,
+    '\ud83d\udea8 FOREX SIGNAL',
+    '',
+    `\ud83d\udcca Pair: ${row.symbol}`,
+    `${markOf(row.direction)} Direction: ${sideOf(row.direction)}`,
+    `\u23f1 Timeframe: ${timeframeOf(row.timeframe)}`,
+    '',
+    RULE,
+    '',
+    '\ud83c\udfaf ENTRY ZONE',
+    priceOf(row.symbol, row.entry),
+    '',
+    '\ud83d\uded1 STOP LOSS',
+    priceOf(row.symbol, row.stop_loss),
+    '',
   ];
+
   if (targets.length > 0) {
-    lines.push(`TP    ${targets.map((t) => priceOf(row.symbol, t)).join(' / ')}`);
-    lines.push('a third of the position at each');
+    lines.push('\ud83d\udcb0 TAKE PROFIT LEVELS');
+    targets.forEach((t, i) => {
+      lines.push(`${MEDALS[i] ?? '\ud83c\udfaf'} TP${i + 1}: ${priceOf(row.symbol, t)}`);
+    });
+    lines.push('');
   }
-  if (row.break_even !== null && row.break_even !== undefined) {
-    lines.push(`BE    stop to ${priceOf(row.symbol, row.break_even_stop)} once price reaches ${priceOf(row.symbol, row.break_even)}`);
-  }
-  lines.push(`${row.timeframe} · ${new Date(Number(row.bar_time) * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+
+  lines.push(RULE, '');
+  if (rr) lines.push('\u2696\ufe0f RISK/REWARD', rr, '');
+  lines.push(
+    `\ud83d\udccc Strategy: Ichimoku \u2014 ${ENTRY_LABEL[row.entry_type] ?? 'technical analysis'}`,
+    `\ud83d\udcc5 Date: ${dateOf(row.bar_time)}`,
+    '',
+    '\u26a0\ufe0f Manage your risk. Never risk more than you can afford to lose.',
+  );
+  return lines.join('\n');
+}
+
+/**
+ * A target banked on a trade that is still running.
+ *
+ * Arguably the most useful message the system sends: it is the moment a
+ * trade stops being able to lose. A banked target cannot be given back, so
+ * "TP2 banked" means the trade is already a winner and the rest is riding a
+ * stop the break-even rule has long since moved. Hearing it only at the
+ * close would mean hearing it hours late, or never, if the last third
+ * drifts.
+ */
+export function formatProgress(trade, targetsHit, totalTargets) {
+  const left = totalTargets - targetsHit;
+  const medal = MEDALS[targetsHit - 1] ?? '\ud83c\udfaf';
+  const lines = [
+    '\u2705 TARGET HIT',
+    '',
+    `\ud83d\udcca Pair: ${trade.symbol}`,
+    `${markOf(trade.direction)} Direction: ${sideOf(trade.direction)}`,
+    `${medal} TP${targetsHit} banked${
+      trade.banked_pips === null || trade.banked_pips === undefined
+        ? ''
+        : ` \u00b7 ${pipText(trade.banked_pips)}`
+    }`,
+  ];
+  lines.push('', left > 0 ? `Still running for TP${targetsHit + 1}.` : 'All targets banked.');
   return lines.join('\n');
 }
 
 /**
  * A trade that closed.
  *
- * Worth sending because it is the half that closes the loop: without it the
- * only thing that ever arrives is an opening, and a phone full of entries
- * with no outcomes is how you lose track of what you are actually in.
+ * The half that closes the loop: without it the only thing that ever
+ * arrives is an opening, and a phone full of entries with no outcomes is
+ * how you lose track of what you are actually in.
  *
  * Every `tp*` is a win — a banked target cannot be given back — so TP1 with
  * the remainder stopped is reported as a win, not as a mixed result.
@@ -128,38 +222,38 @@ export function formatSignal(row) {
 export function formatResolution(trade, outcome) {
   const result = String(outcome.result);
   const won = result.startsWith('tp');
-  const mark = won ? '✅' : result === 'be' ? '⚪' : '🔴';
-  const label = won
-    ? `${result.toUpperCase()}${result === 'tp3' ? ' — all three banked' : ' banked'}`
+  const n = won ? Number(result.slice(2)) : 0;
+  const header = won
+    ? '\u2705 TRADE CLOSED \u2014 WIN'
     : result === 'be'
-      ? 'stopped at break-even'
+      ? '\u26aa TRADE CLOSED \u2014 BREAK-EVEN'
       : result === 'expired'
-        ? 'expired'
-        : 'stopped out';
-  return [
-    `${mark} ${trade.symbol} ${String(trade.direction).toUpperCase()} · ${label}`,
-    `${pipText(outcome.resultPips)} · closed at ${priceOf(trade.symbol, outcome.exitPrice)}`,
-  ].join('\n');
-}
+        ? '\u26aa TRADE EXPIRED'
+        : '\ud83d\uded1 TRADE CLOSED \u2014 STOP LOSS';
 
-/**
- * A target banked on a trade that is still running.
- *
- * Worth its own message, and arguably the most useful one the system
- * sends: it is the moment a trade stops being able to lose. A banked
- * target cannot be given back, so "TP2 banked" means two thirds of the
- * position is out in profit and the rest is riding a stop that the
- * break-even rule has long since moved. Hearing that only at the close
- * would mean hearing it hours late, or never, if the last third drifts.
- */
-export function formatProgress(trade, targetsHit, totalTargets) {
-  const left = totalTargets - targetsHit;
-  return [
-    `🎯 ${trade.symbol} ${String(trade.direction).toUpperCase()} · TP${targetsHit} banked`,
-    left > 0
-      ? `${targetsHit} of ${totalTargets} targets out · still running for TP${targetsHit + 1}`
-      : `${targetsHit} of ${totalTargets} targets out`,
-  ].join('\n');
+  const label = won
+    ? `${MEDALS[n - 1] ?? '\ud83c\udfaf'} Result: TP${n} banked${n === 3 ? ' \u2014 all targets' : ''}`
+    : result === 'be'
+      ? '\u2696\ufe0f Result: break-even'
+      : result === 'expired'
+        ? '\u2696\ufe0f Result: not observed'
+        : '\ud83d\uded1 Result: stop loss';
+
+  const lines = [
+    header,
+    '',
+    `\ud83d\udcca Pair: ${trade.symbol}`,
+    `${markOf(trade.direction)} Direction: ${sideOf(trade.direction)}`,
+    label,
+  ];
+  if (result !== 'expired') {
+    lines.push(`\ud83d\udcb0 ${pipText(outcome.resultPips)}`, `Closed at ${priceOf(trade.symbol, outcome.exitPrice)}`);
+  } else {
+    // No price and no pips: this system never saw how it ended, and a
+    // number here would be an invention.
+    lines.push('No exit price was observed for this trade.');
+  }
+  return lines.join('\n');
 }
 
 /**
