@@ -224,6 +224,97 @@ run('closeByHand against PostgreSQL', () => {
     expect(out.resultPips).toBeCloseTo(20, 6);
   });
 
+  describe('telling the group about it', () => {
+    /** Captures Telegram sends; the DB calls go through the pg harness. */
+    const withTelegram = async (fn, { failing = false } = {}) => {
+      const sent = [];
+      const real = globalThis.fetch;
+      globalThis.fetch = async (url, init) => {
+        if (String(url).startsWith('https://api.telegram.org/')) {
+          if (failing) throw new Error('ENOTFOUND');
+          sent.push(JSON.parse(init.body).text);
+          return { ok: true, status: 200, json: async () => ({ ok: true }) };
+        }
+        return real(url, init);
+      };
+      try {
+        return { out: await fn({ ...env, TELEGRAM_BOT_TOKEN: 't', TELEGRAM_CHAT_ID: '1' }), sent };
+      } finally {
+        globalThis.fetch = real;
+      }
+    };
+
+    /**
+     * THE CASE THIS WAS ASKED FOR.
+     *
+     * The page shows TP1 because that is as far as the scanner saw it get.
+     * You close it by hand at TP2. The row must end up saying two targets,
+     * and the group must hear "TP2 banked" — not TP1, and not silence.
+     */
+    it('fires TP2 banked when a trade recorded at TP1 is closed at TP2', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 10 }, env);
+
+      const { out, sent } = await withTelegram((e) =>
+        closeByHand({ id: row().id, result: 'tp2', exitPrice: 1.102 }, e),
+      );
+
+      expect(out.ok).toBe(true);
+      expect(out.targetsHit).toBe(2);
+      expect(out.notified).toMatchObject({ enabled: true, sent: 1, failed: 0 });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('TP2 banked');
+      expect(sent[0]).toContain('EUR/USD');
+
+      // And the row agrees with the message.
+      const [stored] = await recentSignals({}, env);
+      expect(stored.result).toBe('tp2');
+      expect(Number(stored.targets_hit)).toBe(2);
+      // TP2 of [1.101, 1.102, 1.103] from 1.1 is 20 pips.
+      expect(Number(stored.result_pips)).toBeCloseTo(20, 6);
+    });
+
+    it('announces a stop-out too', async () => {
+      await recordSignals([row()], env);
+      const { sent } = await withTelegram((e) =>
+        closeByHand({ id: row().id, result: 'sl', exitPrice: 1.099 }, e),
+      );
+      expect(sent[0]).toContain('stopped out');
+    });
+
+    /**
+     * A row that says it reached two targets cannot be closed as having
+     * reached one: that would record less than the history already knows.
+     */
+    it('refuses to record fewer targets than the trade already reached', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 20 }, env);
+      const out = await closeByHand({ id: row().id, result: 'tp1', exitPrice: 1.101 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('BACKWARDS');
+      expect((await recentSignals({}, env))[0].result).toBe('open');
+    });
+
+    it('still closes the trade when the notifier is dead', async () => {
+      // The row is the product; the message is a courtesy.
+      await recordSignals([row()], env);
+      const { out } = await withTelegram(
+        (e) => closeByHand({ id: row().id, result: 'tp1', exitPrice: 1.101 }, e),
+        { failing: true },
+      );
+      expect(out.ok).toBe(true);
+      expect(out.notified.failed).toBe(1);
+      expect((await recentSignals({}, env))[0].result).toBe('tp1');
+    });
+
+    it('says nothing when no notifier is configured', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'tp1', exitPrice: 1.101 }, env);
+      expect(out.ok).toBe(true);
+      expect(out.notified).toMatchObject({ enabled: false, sent: 0 });
+    });
+  });
+
   it('says so, rather than throwing, for an id that is not open', async () => {
     const out = await closeByHand({ id: 'does-not-exist', result: 'sl', exitPrice: 1.1 }, env);
     expect(out.ok).toBe(false);

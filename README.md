@@ -1363,7 +1363,12 @@ row is what the header card reads to say "TP2 banked".
 
 Closures are announced too, from the `closeTrade` return value, which is
 falsy for a row that was already closed — so a trade cannot be announced
-twice either. Without them the phone fills with entries and no outcomes,
+twice either. **A trade closed by hand on `/admin` is announced the same
+way**, by the same formatter: being told about every close except the ones
+a person had to step in for would be the worst possible gap. The outcome
+chosen there is also the count of targets banked, so closing at TP2 a trade
+the scanner only saw reach TP1 records two and says "TP2 banked" — and it
+cannot be closed as fewer targets than the row already reached. Without them the phone fills with entries and no outcomes,
 which is how you lose track of what you are actually in. Every `tp*` reads as
 a win, because a banked target cannot be given back.
 

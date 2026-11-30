@@ -199,6 +199,12 @@ function CloseRow({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  /**
+   * Whether the group was told. Worth showing: the close succeeded either
+   * way, and a notification that quietly failed would otherwise look
+   * exactly like one that was never meant to be sent.
+   */
+  const [note, setNote] = useState<string | null>(null);
 
   const allowed = hit > 0 ? RESULTS.filter((r) => r.startsWith('tp') || r === 'expired') : RESULTS;
   const needsPrice = result !== 'expired';
@@ -222,6 +228,14 @@ function CloseRow({
         setError(body?.errorMessage || `Failed (HTTP ${res.status}).`);
         return;
       }
+      const n = body?.notified;
+      setNote(
+        !n?.enabled
+          ? 'Closed. No Telegram notifier is configured, so nothing was sent.'
+          : n.sent > 0
+            ? `Closed, and ${result.toUpperCase()} was sent to Telegram.`
+            : `Closed, but the Telegram message failed${n.errors?.length ? `: ${n.errors[0]}` : '.'}`,
+      );
       setConfirming(false);
       onChanged();
     } catch (e) {
@@ -297,6 +311,7 @@ function CloseRow({
         )}
       </div>
       {error && <p className="admin-error">{error}</p>}
+      {note && <p className="admin-note-ok">{note}</p>}
     </div>
   );
 }

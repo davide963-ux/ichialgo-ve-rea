@@ -29,6 +29,7 @@
  * could never produce.
  */
 import { closeTrade, openTrades } from './db.mjs';
+import { formatResolution, notify } from './notify.mjs';
 import { pipsOf } from './strategy.bundle.mjs';
 
 /** Outcomes a human may record. 'open' is not one: that is not a close. */
@@ -117,6 +118,25 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
     };
   }
 
+  /**
+   * The outcome chosen IS the count of targets banked.
+   *
+   * Closing as tp2 a trade the scanner only ever saw reach tp1 is the
+   * ordinary case — it is why this exists — so the row has to end up saying
+   * two, not one. Writing result='tp2' while leaving targets_hit at 1 would
+   * put a row in the table that disagrees with itself, and every count that
+   * reads targets_hit would be wrong about it.
+   */
+  const tpMatch = /^tp([123])$/.exec(result);
+  const finalHit = tpMatch ? Number(tpMatch[1]) : hit;
+  if (finalHit < hit) {
+    return {
+      ok: false,
+      error: 'BACKWARDS',
+      errorMessage: `This trade has already banked ${hit} targets. Closing it as '${result}' would record fewer than it reached.`,
+    };
+  }
+
   const targets = Array.isArray(trade.targets) ? trade.targets : [];
   const nowSeconds = Math.floor(now / 1000);
   const resultPips =
@@ -145,7 +165,7 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
        */
       barsHeld: barsBetween(Number(trade.bar_time), nowSeconds, trade.timeframe),
       resultPips,
-      targetsHit: hit,
+      targetsHit: finalHit,
     },
     env,
   );
@@ -153,7 +173,34 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
   if (!closed) {
     return { ok: false, error: 'NOT_OPEN', errorMessage: 'The trade was already closed.' };
   }
-  return { ok: true, id, result, exitPrice: result === 'expired' ? null : price, resultPips };
+
+  /**
+   * Announce it, exactly as the scanner would have.
+   *
+   * A trade settled here is a real outcome and the group has been following
+   * it — being told about every close EXCEPT the ones a person had to step
+   * in for is the worst possible gap. The message is built by the same
+   * formatter the resolver uses, so a manual tp2 reads "TP2 banked" like
+   * any other.
+   *
+   * Sent AFTER the write and never allowed to undo it: the row is the
+   * product and the message is a courtesy, so a dead Telegram reports
+   * itself in the response rather than failing the close.
+   */
+  const notified = await notify(
+    [formatResolution(trade, { result, resultPips, exitPrice: result === 'expired' ? null : price })],
+    env,
+  );
+
+  return {
+    ok: true,
+    id,
+    result,
+    targetsHit: finalHit,
+    exitPrice: result === 'expired' ? null : price,
+    resultPips,
+    notified,
+  };
 }
 
 const TIMEFRAME_SECONDS = { '30M': 1800, '1H': 3600, '4H': 14400, '1D': 86400 };

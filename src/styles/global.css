@@ -1959,3 +1959,15 @@ select.input {
   font-size: var(--fs-xs);
   line-height: 1.5;
 }
+
+/* Outcome of a manual close: the row is written either way, so this says
+   separately whether the group was actually told. */
+.admin-note-ok {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  font-size: var(--fs-sm);
+  color: var(--mint);
+  background: var(--mint-soft);
+  border: 1px solid var(--mint);
+  border-radius: var(--r-md);
+}
