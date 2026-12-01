@@ -1726,6 +1726,38 @@ select.input {
   .active-word {
     display: none;
   }
+
+  /* On a phone the pill sits in the MIDDLE of the header, not at its right
+     edge, so a panel hung off the card's right edge starts well left of the
+     viewport and the pair and its entry price are cut off the screen. The
+     card is the wrong anchor here: the panel is pinned to the viewport
+     instead, with the same 16px gutter the rest of the page uses, and
+     dropped below the sticky nav rather than below the card.
+
+     max-height keeps a long list inside the screen - five open trades on a
+     short phone would otherwise run off the bottom with no way to scroll. */
+  .active-panel {
+    position: fixed;
+    top: calc(var(--nav-h) + 8px);
+    right: 16px;
+    left: 16px;
+    width: auto;
+    max-height: calc(100dvh - var(--nav-h) - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* A narrow phone leaves roughly 290px of row, where 12px text wraps the
+     line that carries both a banked figure and a live one. */
+  .active-row-top,
+  .active-row-bottom {
+    gap: 6px;
+    font-size: 11px;
+  }
+
+  .active-row {
+    padding: 8px 6px;
+  }
 }
 
 /* ── admin ───────────────────────────────────────────────────────────────
