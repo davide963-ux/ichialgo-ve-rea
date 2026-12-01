@@ -70,6 +70,15 @@ export interface PeriodResult {
   totalPips: number;
   /** The same, split by pair — where unlike units are at least visible. */
   byPair: PairTotal[];
+  /**
+   * The outcome split. `tp + sl + be + expired === trades`, always: a
+   * breakdown that does not add up to its own total is worse than no
+   * breakdown, because a reader will trust it.
+   */
+  tp: number;
+  sl: number;
+  be: number;
+  expired: number;
 }
 
 /**
@@ -100,12 +109,27 @@ export function buildPeriod(
   const byPair = new Map<string, PairTotal>();
   let cum = 0;
   let wins = 0;
+  let tp = 0;
+  let sl = 0;
+  let be = 0;
+  let expired = 0;
 
   for (const s of rows) {
     const pips = s.result_pips;
-    // 'expired' carries no pips: this system never saw how it ended, and
-    // counting it as zero would put a number on an unobserved outcome.
-    if (pips === null || !Number.isFinite(pips)) continue;
+    /**
+     * 'expired' carries no pips: this system never saw how it ended, and
+     * counting it as zero would put a number on an unobserved outcome. It
+     * is still COUNTED, because a trade that happened and was not measured
+     * is not a trade that did not happen.
+     */
+    if (pips === null || !Number.isFinite(pips)) {
+      if (s.result === 'expired') expired++;
+      continue;
+    }
+
+    if (s.result.startsWith('tp')) tp++;
+    else if (s.result === 'sl') sl++;
+    else if (s.result === 'be') be++;
 
     cum += pips;
     const won = s.result.startsWith('tp');
@@ -121,8 +145,14 @@ export function buildPeriod(
 
   return {
     points,
-    trades: points.length,
+    // Everything that resolved in the window, measured or not, so the
+    // outcome split below always adds up to it.
+    trades: points.length + expired,
     wins,
+    tp,
+    sl,
+    be,
+    expired,
     totalPips: cum,
     // Best pair first: the image has room for a few, and the reader wants
     // the ones that carried the period.

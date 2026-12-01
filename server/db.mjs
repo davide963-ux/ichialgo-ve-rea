@@ -585,6 +585,35 @@ export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = 
 }
 
 /**
+ * Every trade that CLOSED inside a window, for the bot's period stats.
+ *
+ * By exit_at, not bar_time: a position entered on Friday and closed on
+ * Monday is Monday's result, because that is when the money moved. The same
+ * rule the results image applies, and the reason both call `buildPeriod`
+ * rather than counting rows themselves.
+ *
+ * Unbounded by design — a week of signals is tens of rows, and a limit here
+ * would silently truncate a total rather than fail.
+ */
+export async function closedBetween(from, to, env = process.env, strategies = STRATEGIES) {
+  const q = sql(env);
+  return q`
+    select id, strategy, symbol, timeframe,
+           extract(epoch from bar_time)::double precision   as bar_time,
+           extract(epoch from detected_at)::double precision as detected_at,
+           direction, entry, stop_loss, targets, targets_hit, stop_pips,
+           result, exit_price,
+           extract(epoch from exit_at)::double precision     as exit_at,
+           result_pips, banked_pips
+    from signals
+    where strategy = any(${strategies})
+      and result <> 'open'
+      and exit_at >= to_timestamp(${from})
+      and exit_at <  to_timestamp(${to})
+    order by exit_at asc`;
+}
+
+/**
  * How many signals this strategy has recorded since a moment.
  *
  * `since` is epoch SECONDS and comes from the caller, because "today" is the

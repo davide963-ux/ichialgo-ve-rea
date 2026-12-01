@@ -63,7 +63,7 @@ export const serves = (deployed, { prefix, hasSubPath }) =>
  * with no segment after the prefix, so each must be a static file, which is
  * what the test below checks.
  */
-const STANDALONE = new Set(['scan', 'signals', 'admin']);
+const STANDALONE = new Set(['scan', 'signals', 'admin', 'telegram']);
 
 describe('proxy routes vs Vercel functions', () => {
   it('finds the route table (so this cannot pass by reading nothing)', () => {

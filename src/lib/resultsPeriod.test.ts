@@ -83,10 +83,30 @@ describe('buildPeriod', () => {
     ).toBe(0);
   });
 
-  it("leaves out 'expired', which was never observed", () => {
-    expect(
-      buildPeriod([row({ result: 'expired', result_pips: null })], { period: 'day', anchor: MON }).trades,
-    ).toBe(0);
+  it("counts 'expired' but puts no pips on it", () => {
+    // It happened and was not measured, which is not the same as it not
+    // having happened. Counting it as zero pips would put a number on an
+    // unobserved outcome; leaving it out of the count would hide a trade.
+    const r = buildPeriod([row({ result: 'expired', result_pips: null })], { period: 'day', anchor: MON });
+    expect(r.trades).toBe(1);
+    expect(r.expired).toBe(1);
+    expect(r.totalPips).toBe(0);
+    expect(r.points).toEqual([]);
+  });
+
+  it('always reconciles: tp + sl + be + expired is the trade count', () => {
+    const r = buildPeriod(
+      [
+        row({ result: 'tp2', result_pips: 40, exit_at: midnight + 1 }),
+        row({ result: 'sl', result_pips: -22, exit_at: midnight + 2 }),
+        row({ result: 'be', result_pips: 1, exit_at: midnight + 3 }),
+        row({ result: 'expired', result_pips: null, exit_at: midnight + 4 }),
+      ],
+      { period: 'day', anchor: MON },
+    );
+    expect(r.tp + r.sl + r.be + r.expired).toBe(r.trades);
+    expect([r.tp, r.sl, r.be, r.expired]).toEqual([1, 1, 1, 1]);
+    expect(r.totalPips).toBeCloseTo(19, 6);
   });
 
   it('totals the pips across every pair', () => {

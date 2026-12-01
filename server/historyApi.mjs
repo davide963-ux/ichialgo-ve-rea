@@ -20,6 +20,8 @@ const ROUTES = {
   // The admin write path, so /admin works in dev exactly as in production
   // rather than only against the deployed site.
   '/api/admin': () => import('../api/admin.js'),
+  // The bot webhook, so command handling behaves in dev as in production.
+  '/api/telegram': () => import('../api/telegram.js'),
   '/api/scan': () => import('../api/scan.js'),
 };
 

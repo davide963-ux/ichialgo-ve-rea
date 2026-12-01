@@ -33,6 +33,15 @@ export { ticketLevels } from './tradePlan';
 export { openExit, resolveBar, stepExit } from './signalTicket';
 export type { ExitRules, ExitState } from './signalTicket';
 export { pipSize, pipsOf, toPips } from '../../lib/pips';
+/**
+ * The period windowing and totals, shared with the admin results image.
+ *
+ * The bot and the image must not disagree about what "today" covers or how
+ * a trade is counted, so there is one implementation and both import it —
+ * the same reason the detector is bundled rather than reimplemented here.
+ */
+export { buildPeriod, periodLabel, periodRange, localMidnight } from '../../lib/resultsPeriod';
+export type { Period, PeriodResult } from '../../lib/resultsPeriod';
 export { PAIRS, getPair } from '../../config/pairs';
 export { ICHIMOKU } from '../../config/ichimokuStrategy';
 export type { EntryType, IchimokuConfig } from '../../config/ichimokuStrategy';

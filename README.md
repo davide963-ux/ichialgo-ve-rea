@@ -1458,6 +1458,63 @@ Three smaller decisions that are not obvious:
   stopped is the same failure as a scanner that quietly stopped, and the
   whole point of the heartbeat above is that those must not be invisible.
 
+### Asking the bot for the numbers
+
+`/stats_daily` and `/stats_weekly`, in the group or in a private message:
+
+```
+📊 DAILY STATS
+Monday, 30 Nov 2026
+
+Trades: 8
+Pips: +199.0
+
+✅ TP: 6
+🛑 SL: 1
+⚪ BE: 1
+
+Times are UTC.
+```
+
+**The split always adds up to the trade count**, expired trades included. A
+breakdown that does not reconcile with its own total is worse than no
+breakdown, because a reader will trust it. An expired trade is counted and
+carries no pips — it happened and was not measured, which is not the same as
+it not having happened.
+
+**The bot and the results image run the same code.** `periodRange` and
+`buildPeriod` are exported through the strategy bundle, so what "today"
+covers and how a trade is counted are decided once. If the bot counted rows
+itself the two would answer the same question differently the first time
+either changed, and the group would be told one number while the picture
+showed another.
+
+**It is a webhook, not polling** — long polling needs a process that stays
+alive, which a serverless deployment has not got. `POST /api/telegram` takes
+the updates, which means the route is necessarily public: Telegram will not
+send a bearer token. What it does send is the secret given to `setWebhook`,
+in `X-Telegram-Bot-Api-Secret-Token`, and that is what is checked against
+`TELEGRAM_WEBHOOK_SECRET` in constant time. Without it, anyone who found the
+URL could feed the bot fabricated updates and make it post into the group.
+
+Registering it is one call:
+
+```
+https://api.telegram.org/bot<TOKEN>/setWebhook
+  ?url=https://www.ichialgo.world/api/telegram
+  &secret_token=<TELEGRAM_WEBHOOK_SECRET>
+  &allowed_updates=["message"]
+```
+
+The route answers **200 even on failure**, deliberately. Telegram retries an
+update it does not get a prompt success for, so a 500 would mean the same
+reply posted twice. The one exception is a request that fails the secret
+check, which is refused and never looked at.
+
+Replies go to the chat that asked, not to the configured signal chat —
+otherwise a private message would answer in the group, and anyone could make
+the bot post there.
+
 **Checking it without waiting for a signal.** A notifier can otherwise only
 be proven by a trade firing, which happens when the market says so and not
 when you have just finished configuring it — so the answer to "is this
