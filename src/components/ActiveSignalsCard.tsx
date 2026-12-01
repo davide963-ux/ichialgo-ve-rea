@@ -3,10 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { useActiveSignals, type ActiveSignal } from '../hooks/useActiveSignals';
 import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
-import { signedPips } from '../lib/pips';
+import { openPips, pipsFigure } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
 import { entryTag } from '../config/entryLabels';
 import { pairToSlug } from '../config/pairs';
+import { useMarketStore } from '../state/marketStore';
 import { SCAN_SOURCE_LABEL, scanHealth } from '../lib/scanHealth';
 
 /**
@@ -39,6 +40,14 @@ import { SCAN_SOURCE_LABEL, scanHealth } from '../lib/scanHealth';
  */
 export function ActiveSignalsCard() {
   const { signals, configured, lastScan } = useActiveSignals();
+  /**
+   * Live quotes, for the unrealised figure on each running trade.
+   *
+   * The market service is started once in App.tsx, so these stream on
+   * every page — the card does not have to be on the dashboard to know
+   * where price is.
+   */
+  const quotes = useMarketStore((s) => s.quotes);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
@@ -135,6 +144,7 @@ export function ActiveSignalsCard() {
             <ul className="active-list">
               {signals.map((s) => {
                 const hit = s.targets_hit ?? 0;
+                const live = liveMove(quotes[s.symbol], s, now);
                 return (
                   <li key={s.id}>
                     <button type="button" className="active-row" onClick={() => go(s)} role="menuitem">
@@ -160,9 +170,23 @@ export function ActiveSignalsCard() {
                           {hit === 0
                             ? 'no target yet'
                             : `TP${hit} banked${
-                                s.banked_pips === null ? '' : ` · ${signedPips(s.banked_pips)}`
+                                s.banked_pips === null ? '' : ` ${pipsFigure(s.banked_pips)}`
                               }`}
                         </span>
+                        {/*
+                          Where it stands RIGHT NOW. Unrealised, so it is
+                          kept apart from the banked figure rather than
+                          added to it: one is money out, the other is a
+                          number that can still go away. Omitted entirely
+                          when the quote is missing or stale, because a
+                          price from an hour ago labelled "now" is worse
+                          than no price.
+                        */}
+                        {live !== null && (
+                          <span className={live > 0 ? 'pos' : live < 0 ? 'neg' : 'muted'}>
+                            {pipsFigure(live)} now
+                          </span>
+                        )}
                         <span>{formatAgo(s.bar_time * 1000, now)}</span>
                       </span>
                     </button>
@@ -175,4 +199,23 @@ export function ActiveSignalsCard() {
       )}
     </div>
   );
+}
+
+/**
+ * How far an open trade has moved, or null when we should say nothing.
+ *
+ * A quote that has stopped arriving still has a price, and showing it
+ * under the word "now" would be a lie that looks like data — at the
+ * weekend it would sit there all through Sunday reading as live. Anything
+ * older than a few minutes is treated as no answer at all.
+ */
+const STALE_QUOTE_MS = 5 * 60 * 1000;
+
+function liveMove(
+  quote: { price: number; receivedAt: number } | undefined,
+  signal: ActiveSignal,
+  now: number,
+): number | null {
+  if (!quote || now - quote.receivedAt > STALE_QUOTE_MS) return null;
+  return openPips(signal.symbol, signal.direction, signal.entry, quote.price);
 }

@@ -8,6 +8,18 @@ export function toPips(symbol: string, priceDistance: number): number {
 }
 
 /**
+ * Just the signed number: "+19.1", "−22.9".
+ *
+ * For dense rows where the column is already understood to be pips and the
+ * word would push the line into a wrap.
+ */
+export function pipsFigure(v: number | null | undefined, digits = 1): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return '—';
+  const sign = v > 0 ? '+' : v < 0 ? '\u2212' : '';
+  return `${sign}${Math.abs(v).toFixed(digits)}`;
+}
+
+/**
  * A pip figure with its sign and its unit: "+19.1 pips", "−22.9 pips".
  *
  * A real minus sign, not a hyphen, because these are read at a glance on a
@@ -47,4 +59,29 @@ export function pipsOf(
   const move = direction === 'LONG' ? exitPrice - entry : entry - exitPrice;
   if (!Number.isFinite(move)) return null;
   return (move - costPrice) / pipSize(symbol);
+}
+
+/**
+ * Where an open trade stands right now, in pips.
+ *
+ * Signed by direction: a short is in profit when price is BELOW its entry,
+ * so the subtraction cannot be shared with a long's.
+ *
+ * This is an unrealised mark, not money. It is the distance from the entry
+ * to the current mid price for the part of the position still in the
+ * market, and it moves every tick — which is exactly why it is shown next
+ * to the banked figure rather than added to it. One is money out, the
+ * other is a number that can still go away.
+ *
+ * Null when any input is missing, so a blank renders instead of a NaN.
+ */
+export function openPips(
+  symbol: string,
+  direction: 'LONG' | 'SHORT',
+  entry: number | null | undefined,
+  price: number | null | undefined,
+): number | null {
+  if (entry === null || entry === undefined || !Number.isFinite(entry)) return null;
+  if (price === null || price === undefined || !Number.isFinite(price)) return null;
+  return toPips(symbol, direction === 'LONG' ? price - entry : entry - price);
 }
