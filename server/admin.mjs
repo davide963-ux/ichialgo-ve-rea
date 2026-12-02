@@ -32,8 +32,18 @@ import { closeTrade, openTrades } from './db.mjs';
 import { formatResolution, notify } from './notify.mjs';
 import { pipsOf } from './strategy.bundle.mjs';
 
-/** Outcomes a human may record. 'open' is not one: that is not a close. */
-export const MANUAL_RESULTS = ['tp1', 'tp2', 'tp3', 'sl', 'be', 'expired'];
+/**
+ * Outcomes a human may record. 'open' is not one: that is not a close.
+ *
+ * 'profit' is a REQUEST word, not a stored one. It means "I took this off in
+ * profit at my price, short of the next target" — the case where TP1 sits 55
+ * pips out, price stalls at 35, and waiting for the level means handing the
+ * 35 back. It is stored as an ordinary tp<n>, so nothing downstream has to
+ * learn a new result and the row carries no mark of having been settled by
+ * hand. What makes it different from picking 'tp1' is only which price the
+ * pips are counted from: this one uses the price typed in.
+ */
+export const MANUAL_RESULTS = ['profit', 'tp1', 'tp2', 'tp3', 'sl', 'be', 'expired'];
 
 /**
  * Pips for a trade closed by hand.
@@ -110,7 +120,44 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
   }
 
   const hit = Number(trade.targets_hit ?? 0) || 0;
-  if (hit > 0 && !result.startsWith('tp')) {
+  const targetList = Array.isArray(trade.targets) ? trade.targets.map(Number).filter(Number.isFinite) : [];
+
+  /**
+   * A discretionary profit-take has two things to check that a target close
+   * does not, because here the PRICE is the claim rather than the level.
+   */
+  if (result === 'profit') {
+    const entry = Number(trade.entry);
+    const long = String(trade.direction).toUpperCase() === 'LONG';
+    const ahead = long ? price - entry : entry - price;
+    if (!(ahead > 0)) {
+      return {
+        ok: false,
+        error: 'NOT_IN_PROFIT',
+        errorMessage: `${price} is not in profit on a ${long ? 'long' : 'short'} from ${entry}. Record a stop or a break-even instead.`,
+      };
+    }
+    /**
+     * Short of the next target, or the next target was genuinely reached and
+     * this is the wrong outcome. Refused rather than quietly accepted: the
+     * stored level is the exact figure the scanner would have written, so
+     * taking the typed price there would record a WORSE number than the
+     * truth and call it the result.
+     */
+    const next = targetList[hit];
+    if (next !== undefined) {
+      const reachedNext = long ? price >= next : price <= next;
+      if (reachedNext) {
+        return {
+          ok: false,
+          error: 'REACHED_TARGET',
+          errorMessage: `${price} is at or beyond TP${hit + 1} (${next}), so close it as tp${hit + 1} — that records the target's own price rather than an approximation of it.`,
+        };
+      }
+    }
+  }
+
+  if (hit > 0 && result !== 'profit' && !result.startsWith('tp')) {
     return {
       ok: false,
       error: 'CONTRADICTS_FILLS',
@@ -128,7 +175,13 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
    * reads targets_hit would be wrong about it.
    */
   const tpMatch = /^tp([123])$/.exec(result);
-  const finalHit = tpMatch ? Number(tpMatch[1]) : hit;
+  /**
+   * A profit-take banks whatever it had already banked, and at least one:
+   * the position came off in profit, so the row has to read as a winner.
+   * Closing the remainder of a trade that already took TP1 keeps it a tp1 —
+   * it reached one target and then the rest was taken by hand.
+   */
+  const finalHit = result === 'profit' ? Math.max(hit, 1) : tpMatch ? Number(tpMatch[1]) : hit;
   if (finalHit < hit) {
     return {
       ok: false,
@@ -136,6 +189,14 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
       errorMessage: `This trade has already banked ${hit} targets. Closing it as '${result}' would record fewer than it reached.`,
     };
   }
+
+  /**
+   * What goes in the `result` column. 'profit' is the only request word that
+   * is not already one: it stores as the tp<n> the row now stands at, so
+   * every count, filter and image reads it as the win it is without knowing
+   * a human was involved.
+   */
+  const stored = result === 'profit' ? `tp${finalHit}` : result;
 
   const targets = Array.isArray(trade.targets) ? trade.targets : [];
   const nowSeconds = Math.floor(now / 1000);
@@ -155,7 +216,7 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
   const closed = await closeTrade(
     {
       id,
-      result,
+      result: stored,
       exitPrice: result === 'expired' ? null : price,
       exitAt: result === 'expired' ? null : nowSeconds,
       /**
@@ -183,19 +244,35 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
    * formatter the resolver uses, so a manual tp2 reads "TP2 banked" like
    * any other.
    *
+   * The one thing it does NOT do is claim a level that price never traded.
+   * A profit-take short of TP1 is announced as "closed in profit" with its
+   * real pips: the group was given TP1 as a published number, so telling
+   * them it banked while quoting a smaller figure is a mismatch anyone can
+   * check in one glance, and the whole value of these messages is that they
+   * can be trusted without checking. The stored row still says tp<n> and
+   * still carries no mark of a human — what changes is the wording of one
+   * message, not the history.
+   *
    * Sent AFTER the write and never allowed to undo it: the row is the
    * product and the message is a courtesy, so a dead Telegram reports
    * itself in the response rather than failing the close.
    */
   const notified = await notify(
-    [formatResolution(trade, { result, resultPips, exitPrice: result === 'expired' ? null : price })],
+    [
+      formatResolution(trade, {
+        result: stored,
+        resultPips,
+        exitPrice: result === 'expired' ? null : price,
+        atOwnPrice: result === 'profit',
+      }),
+    ],
     env,
   );
 
   return {
     ok: true,
     id,
-    result,
+    result: stored,
     targetsHit: finalHit,
     exitPrice: result === 'expired' ? null : price,
     resultPips,

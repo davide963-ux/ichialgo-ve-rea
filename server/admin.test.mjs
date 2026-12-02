@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { MANUAL_RESULTS, closeByHand, manualPips } from './admin.mjs';
-import { advanceTrade, recordSignals, resetClient, setDriver, migrate, recentSignals } from './db.mjs';
+import { advanceTrade, openTrades, recordSignals, resetClient, setDriver, migrate, recentSignals, signalStats } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -224,6 +224,101 @@ run('closeByHand against PostgreSQL', () => {
     expect(out.resultPips).toBeCloseTo(20, 6);
   });
 
+  /**
+   * The discretionary profit-take. row() enters at 1.1 with targets
+   * [1.101, 1.102, 1.103] — TP1 is 10 pips out — so 1.1006 is 6 pips: in
+   * profit and short of the level, which is the shape of the real case
+   * (TP1 at 55, price stalls at 35).
+   */
+  describe("closing in profit at a price of one's own", () => {
+    it('credits the price typed, not the target it never reached', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1006 }, env);
+      expect(out.ok).toBe(true);
+      expect(out.resultPips).toBeCloseTo(6, 6);
+    });
+
+    it('counts as a win, and carries no mark of having been done by hand', async () => {
+      await recordSignals([row()], env);
+      await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1006 }, env);
+
+      const [stored] = await recentSignals({}, env);
+      // Stored as an ordinary tp1: every count, filter and image reads it as
+      // the win it is without having to learn a new result.
+      expect(stored.result).toBe('tp1');
+      expect(Number(stored.targets_hit)).toBe(1);
+      expect(Number(stored.result_pips)).toBeCloseTo(6, 6);
+      expect(Number(stored.exit_price)).toBeCloseTo(1.1006, 6);
+    });
+
+    it('is a win in the statistics', async () => {
+      await recordSignals([row()], env);
+      await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1006 }, env);
+      const [st] = await signalStats(env);
+      expect(Number(st.tp)).toBe(1);
+      expect(Number(st.sl)).toBe(0);
+      expect(Number(st.net_pips)).toBeCloseTo(6, 6);
+    });
+
+    it('refuses a price that is not in profit', async () => {
+      await recordSignals([row()], env);
+      // 1.0994 is BELOW the entry on a long: that is a loss, not a take.
+      const out = await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.0994 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('NOT_IN_PROFIT');
+      // And the trade is left open rather than half-written.
+      expect((await openTrades(env)).length).toBe(1);
+    });
+
+    it('refuses the entry price itself, which is a scratch and not a profit', async () => {
+      await recordSignals([row()], env);
+      expect((await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1 }, env)).error).toBe(
+        'NOT_IN_PROFIT',
+      );
+    });
+
+    /**
+     * Past the level, the stored target IS the exact figure the scanner
+     * would have written. Taking the typed price there would record a worse
+     * number than the truth and call it the result.
+     */
+    it('refuses a price at or beyond the next target, and says which to use', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1015 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('REACHED_TARGET');
+      expect(out.errorMessage).toContain('tp1');
+    });
+
+    it('lets the remainder of a part-banked trade be taken off early', async () => {
+      // TP1 (10 pips) is banked and TP2 sits at 20. Price stalls at 14.
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 10 }, env);
+      const out = await closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1014 }, env);
+      expect(out.ok).toBe(true);
+      expect(out.resultPips).toBeCloseTo(14, 6);
+      // Still a tp1: it reached one target, and the rest was taken by hand.
+      expect(out.targetsHit).toBe(1);
+      expect((await recentSignals({}, env))[0].result).toBe('tp1');
+    });
+
+    it('reads a short the right way round', async () => {
+      // Mirror of row(): a short from 1.1 with targets below it.
+      const short = { ...row(), id: 'short', direction: 'SHORT', entry: 1.1, stop_loss: 1.101,
+        targets: [1.099, 1.098, 1.097], take_profit: 1.097, break_even: null, break_even_stop: null };
+      await recordSignals([short], env);
+      // Below the entry is PROFIT on a short.
+      const out = await closeByHand({ id: 'short', result: 'profit', exitPrice: 1.0994 }, env);
+      expect(out.ok).toBe(true);
+      expect(out.resultPips).toBeCloseTo(6, 6);
+      // And above it is not.
+      await recordSignals([{ ...short, id: 'short2' }], env);
+      expect((await closeByHand({ id: 'short2', result: 'profit', exitPrice: 1.1006 }, env)).error).toBe(
+        'NOT_IN_PROFIT',
+      );
+    });
+  });
+
   describe('telling the group about it', () => {
     /** Captures Telegram sends; the DB calls go through the pg harness. */
     const withTelegram = async (fn, { failing = false } = {}) => {
@@ -243,6 +338,30 @@ run('closeByHand against PostgreSQL', () => {
         globalThis.fetch = real;
       }
     };
+
+    /**
+     * A profit-take must NOT claim a level.
+     *
+     * The group was given TP1 as a published number. "TP1 banked" beside a
+     * smaller pip figure is a mismatch any reader can check in one glance,
+     * and the whole value of these messages is that they can be trusted
+     * without checking. The stored row still says tp1 and still carries no
+     * mark of a human — only the wording of this one message differs.
+     */
+    it('announces a profit-take as closed in profit, not as a target banked', async () => {
+      await recordSignals([row()], env);
+      const { out, sent } = await withTelegram((e) =>
+        closeByHand({ id: row().id, result: 'profit', exitPrice: 1.1006 }, e),
+      );
+
+      expect(out.ok).toBe(true);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toContain('TRADE CLOSED — WIN');
+      expect(sent[0]).toContain('closed in profit');
+      expect(sent[0]).toContain('+6.0 pips');
+      // The published level is not claimed.
+      expect(sent[0]).not.toContain('TP1 banked');
+    });
 
     /**
      * THE CASE THIS WAS ASKED FOR.

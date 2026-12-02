@@ -1847,6 +1847,13 @@ select.input {
   font-size: var(--fs-xs);
 }
 
+/* A five-decimal price plus the number input's own spinner. At the default
+   size the leading digits scroll out of view, so you cannot read back the
+   price you just typed — on the one form where the price IS the claim. */
+.admin-trade-form input[type='number'] {
+  min-width: 12ch;
+}
+
 .admin-trade-form select,
 .admin-trade-form input,
 .admin-image-controls select,

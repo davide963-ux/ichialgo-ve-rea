@@ -26,7 +26,7 @@ import { useActiveSignals, type ActiveSignal } from '../hooks/useActiveSignals';
 import { useSignalHistory } from '../hooks/useSignalHistory';
 import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
-import { signedPips } from '../lib/pips';
+import { openPips, signedPips } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
 import { SIZES, drawResults, type ImageFormat } from '../lib/resultsImage';
 import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
@@ -51,8 +51,36 @@ const writeToken = (v: string) => {
 };
 
 /** Outcomes a person may record, in the order they are likely to want them. */
-const RESULTS = ['tp1', 'tp2', 'tp3', 'be', 'sl', 'expired'] as const;
+const RESULTS = ['profit', 'tp1', 'tp2', 'tp3', 'be', 'sl', 'expired'] as const;
 type ManualResult = (typeof RESULTS)[number];
+
+/**
+ * 'profit' needs saying in words. It is the case where TP1 sits 55 pips out,
+ * price stalls at 35 and waiting for the level means handing the 35 back:
+ * the trade is taken off at the price typed in and credited with what it
+ * actually made. Every other outcome credits its own LEVEL, so the two must
+ * not look interchangeable in a list.
+ */
+const RESULT_LABEL: Record<ManualResult, string> = {
+  profit: 'Closed in profit — at my price',
+  tp1: 'TP1',
+  tp2: 'TP2',
+  tp3: 'TP3',
+  be: 'BE',
+  sl: 'SL',
+  expired: 'EXPIRED',
+};
+
+/** The same outcomes named for the middle of a sentence. */
+const RESULT_SHORT: Record<ManualResult, string> = {
+  profit: 'the profit close',
+  tp1: 'TP1',
+  tp2: 'TP2',
+  tp3: 'TP3',
+  be: 'BE',
+  sl: 'SL',
+  expired: 'EXPIRED',
+};
 
 export function Admin() {
   const [token, setToken] = useState(readToken);
@@ -206,8 +234,25 @@ function CloseRow({
    */
   const [note, setNote] = useState<string | null>(null);
 
-  const allowed = hit > 0 ? RESULTS.filter((r) => r.startsWith('tp') || r === 'expired') : RESULTS;
+  const allowed = hit > 0
+    ? RESULTS.filter((r) => r === 'profit' || r.startsWith('tp') || r === 'expired')
+    : RESULTS;
   const needsPrice = result !== 'expired';
+
+  /**
+   * What the typed price is worth, shown as it is typed.
+   *
+   * The reason this form exists is to close at a pip figure rather than at a
+   * level, so the pip figure is the thing being decided and it should not
+   * have to be worked out in your head from a five-decimal price. Only shown
+   * for 'profit', where the typed price is what gets credited — for a target
+   * the stored level is credited and a preview of the typed price would be
+   * quietly wrong.
+   */
+  const preview =
+    result === 'profit' && Number.isFinite(Number(price)) && price !== ''
+      ? openPips(trade.symbol, trade.direction === 'SHORT' ? 'SHORT' : 'LONG', trade.entry, Number(price))
+      : null;
 
   const submit = async () => {
     setBusy(true);
@@ -233,7 +278,7 @@ function CloseRow({
         !n?.enabled
           ? 'Closed. No Telegram notifier is configured, so nothing was sent.'
           : n.sent > 0
-            ? `Closed, and ${result.toUpperCase()} was sent to Telegram.`
+            ? `Closed, and ${RESULT_SHORT[result]} was sent to Telegram.`
             : `Closed, but the Telegram message failed${n.errors?.length ? `: ${n.errors[0]}` : '.'}`,
       );
       setConfirming(false);
@@ -271,13 +316,21 @@ function CloseRow({
           <select value={result} onChange={(e) => setResult(e.target.value as ManualResult)} disabled={busy}>
             {allowed.map((r) => (
               <option key={r} value={r}>
-                {r.toUpperCase()}
+                {RESULT_LABEL[r]}
               </option>
             ))}
           </select>
         </label>
         <label>
-          <span className="muted">Exit price</span>
+          <span className="muted">
+            Exit price
+            {preview !== null && (
+              <span className={preview > 0 ? 'pos' : preview < 0 ? 'neg' : 'muted'}>
+                {' '}
+                · {signedPips(preview)}
+              </span>
+            )}
+          </span>
           <input
             type="number"
             step="any"
@@ -300,7 +353,11 @@ function CloseRow({
         ) : (
           <div className="admin-confirm">
             {/* Closing is not reversible from here, so it asks once. */}
-            <span className="muted">Record {result.toUpperCase()}?</span>
+            <span className="muted">
+              {result === 'profit'
+                ? `Close in profit${preview === null ? '' : ` at ${signedPips(preview)}`}?`
+                : `Record ${RESULT_LABEL[result]}?`}
+            </span>
             <button type="button" className="btn" disabled={busy} onClick={submit}>
               {busy ? 'Closing…' : 'Yes, close'}
             </button>

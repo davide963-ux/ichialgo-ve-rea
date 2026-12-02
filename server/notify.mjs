@@ -258,7 +258,16 @@ export function formatResolution(trade, outcome) {
         ? '\u26aa TRADE EXPIRED'
         : '\ud83d\uded1 TRADE CLOSED \u2014 STOP LOSS';
 
-  const label = won
+  /**
+   * `atOwnPrice` is a close taken in profit at a price of someone's
+   * choosing, short of the next target. It is stored as an ordinary tp<n>,
+   * but it must not be ANNOUNCED as one: TP1 was published as a number, and
+   * "TP1 banked" beside a smaller pip figure is a mismatch any reader can
+   * check in a glance.
+   */
+  const label = won && outcome.atOwnPrice === true
+    ? '\ud83c\udfaf Result: closed in profit'
+    : won
     ? `${MEDALS[n - 1] ?? '\ud83c\udfaf'} Result: TP${n} banked${n === 3 ? ' \u2014 all targets' : ''}`
     : result === 'be'
       ? '\u2696\ufe0f Result: break-even'
