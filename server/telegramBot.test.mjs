@@ -76,7 +76,7 @@ describe('formatStats', () => {
 
   it('says so when nothing closed, instead of printing an empty split', () => {
     const t = formatStats('day', { trades: 0, totalPips: 0, tp: 0, sl: 0, be: 0, expired: 0 }, 'x');
-    expect(t).toContain('No trades closed in this period.');
+    expect(t).toContain('Nothing moved in this period.');
     expect(t).not.toContain('TP: 0');
   });
 

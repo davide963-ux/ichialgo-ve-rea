@@ -485,6 +485,66 @@ run('db.mjs against PostgreSQL', () => {
     });
   });
 
+  /**
+   * 0012's backfill. A data migration that silently does nothing looks
+   * exactly like one that worked, so it is asserted against the real file.
+   */
+  describe('0012 backfills times for trades already running', () => {
+    let n = 0;
+    const migration = () =>
+      migrate(
+        [
+          {
+            name: `0012_rerun_for_test_${++n}.sql`,
+            text: readFileSync(join(migrationsDir, '0012_target_times.sql'), 'utf8'),
+          },
+        ],
+        env,
+      );
+
+    /** Clear the column so the backfill has something to find. */
+    const untime = async () => {
+      const [r] = await openTrades(env);
+      await advanceTrade({ id: row().id, targetsHit: r.targets_hit ?? 1 }, env);
+      await pool.query('update signals set target_times = null where id = $1', [row().id]);
+    };
+
+    it('files a banked target under the entry bar, the one date the row has', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 40 }, env);
+      await untime();
+
+      await migration();
+      const times = (await openTrades(env))[0].target_times;
+      // row() enters at bar_time 1_700_000_000.
+      expect(Number(times[0])).toBeCloseTo(1_700_000_000, 0);
+      expect(Number(times[1])).toBeCloseTo(1_700_000_000, 0);
+      // The target that has NOT banked stays untimed.
+      expect(times[2]).toBeNull();
+    });
+
+    it('leaves a running trade that banked nothing untouched', async () => {
+      await recordSignals([row()], env);
+      await migration();
+      expect((await openTrades(env))[0].target_times).toBeNull();
+    });
+
+    /**
+     * Closed rows are deliberately left untimed: giving them times would
+     * move historical pips from the day each trade closed to the day each
+     * target banked, restating every day and week already reported.
+     */
+    it('leaves closed history untimed, so no past period is restated', async () => {
+      await recordSignals([row()], env);
+      await closeTrade(
+        { id: row().id, result: 'tp2', exitPrice: 1.104, exitAt: 1_700_007_200, barsHeld: 2, resultPips: 40, targetsHit: 2 },
+        env,
+      );
+      await migration();
+      expect((await recentSignals({}, env))[0].target_times).toBeNull();
+    });
+  });
+
   describe('a running trade that has banked a target counts as a win', () => {
     /**
      * Once a target fills, the exit rule records the trade as tp<n>
@@ -552,6 +612,36 @@ run('db.mjs against PostgreSQL', () => {
       // Same count, now with a figure: written, but NOT announced.
       expect(await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 12.5 }, env)).toBe(false);
       expect(Number((await openTrades(env))[0].banked_pips)).toBeCloseTo(12.5, 6);
+    });
+
+    /**
+     * The per-target times 0012 added. A period is credited with what a
+     * trade gained INSIDE it, so these timestamps are what decides which day
+     * a banked target's pips land on — and a time that moves moves pips
+     * between days that have already been reported.
+     */
+    it('stamps the filled targets, and only the filled ones', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 12.5 }, env);
+      const times = (await openTrades(env))[0].target_times;
+      expect(times).toHaveLength(3);
+      expect(Number(times[0])).toBeGreaterThan(0);
+      expect(Number(times[1])).toBeGreaterThan(0);
+      expect(times[2]).toBeNull();
+    });
+
+    it('never re-stamps a target it has already timed', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 7 }, env);
+      const first = Number((await openTrades(env))[0].target_times[0]);
+
+      // A later scan takes the trade further, and separately backfills a pip
+      // figure. Neither may drag TP1's time forward into a new day.
+      await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: 12.5 }, env);
+      await advanceTrade({ id: row().id, targetsHit: 2, bankedPips: null }, env);
+      const after = (await openTrades(env))[0].target_times;
+      expect(Number(after[0])).toBe(first);
+      expect(Number(after[1])).toBeGreaterThanOrEqual(first);
     });
 
     it('does not rewrite a pip figure it already has', async () => {

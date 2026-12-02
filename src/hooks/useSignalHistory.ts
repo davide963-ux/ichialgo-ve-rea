@@ -62,6 +62,14 @@ export interface StoredSignal {
   /** How many of them banked. */
   targets_hit: number | null;
   /**
+   * When each target filled, in epoch seconds — an array parallel to
+   * `targets`, null in a slot that has not banked. Null on the whole row for
+   * trades that closed before 0012 added the column, which is deliberate:
+   * with no times, the period stats credit the whole result to the day the
+   * trade closed, exactly as they did before.
+   */
+  target_times: (number | null)[] | null;
+  /**
    * Pips already realised on the closed fraction of a RUNNING trade. Null
    * once the trade closes, where result_pips carries the whole amount —
    * including these — so the two must never be added together.
@@ -158,6 +166,7 @@ const toSignal = (r: Record<string, unknown>): StoredSignal =>
     break_even: n(r.break_even),
     targets: Array.isArray(r.targets) ? r.targets.map((v) => Number(v)).filter(Number.isFinite) : null,
     targets_hit: n(r.targets_hit),
+    target_times: Array.isArray(r.target_times) ? r.target_times.map((v) => n(v)) : null,
     banked_pips: n(r.banked_pips),
     exit_price: n(r.exit_price),
     exit_at: n(r.exit_at),

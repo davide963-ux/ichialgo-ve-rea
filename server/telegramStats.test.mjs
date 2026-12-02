@@ -91,10 +91,72 @@ run('period stats through the bot', () => {
     await pool.query('truncate signals, scanner_runs restart identity');
   });
 
+  /**
+   * The running-trade rule, end to end: migration, the stored times, the
+   * widened query and buildPeriod, through the actual bot reply.
+   *
+   * The times are written directly rather than by letting advanceTrade
+   * stamp them, because that stamps with the server's real clock and these
+   * windows are fixed dates — a test that only passes on the day it was
+   * written is worse than none. That advanceTrade stamps the right slots,
+   * once, is pinned in db.test.mjs.
+   */
+  describe('a trade that banked a target and is still running', () => {
+    /** Record an OPEN trade and say when each of its targets banked. */
+    const running = async (id, { hit, times, symbol = 'EUR/USD' }) => {
+      await recordSignals([row({ id, symbol, bar_time: midnight - 7200 })], env);
+      await pool.query('update signals set targets_hit = $2, target_times = $3::jsonb where id = $1', [
+        id,
+        hit,
+        JSON.stringify(times),
+      ]);
+    };
+
+    it('counts it and credits the day the target banked', async () => {
+      // targets are 1.1010 / 1.1020 / 1.1030 from an entry of 1.1000:
+      // TP1 is 10 pips.
+      await running('live', { hit: 1, times: [midnight + 3600, null, null] });
+
+      const t = await answer('/stats_daily', { env, now: NOW });
+      expect(t).toContain('Trades: 1');
+      expect(t).toContain('Pips: +10.0');
+      expect(t).toContain('TP: 1');
+      expect(t).toContain('SL: 0');
+    });
+
+    it('ignores one that has banked nothing', async () => {
+      await running('live', { hit: 0, times: [null, null, null] });
+      const t = await answer('/stats_daily', { env, now: NOW });
+      expect(t).toContain('Trades: 0');
+      expect(t).toContain('Nothing moved in this period.');
+    });
+
+    /**
+     * The case the whole design turns on: pips spread across days, the
+     * position counted once, and the days adding up to the week.
+     */
+    it('splits across days without counting the position twice', async () => {
+      await running('live', { hit: 2, times: [midnight - DAY + 3600, midnight + 3600, null] });
+
+      const yesterday = await answer('/stats_daily', { env, now: NOW - DAY * 1000 });
+      expect(yesterday).toContain('Trades: 1'); // counted on its first bank
+      expect(yesterday).toContain('Pips: +10.0'); // entry -> TP1
+
+      const today = await answer('/stats_daily', { env, now: NOW });
+      expect(today).toContain('Trades: 0'); // already counted yesterday
+      expect(today).toContain('Pips: +10.0'); // TP1 -> TP2
+      expect(today).toContain('From trades counted on an earlier day.');
+
+      const week = await answer('/stats_weekly', { env, now: NOW });
+      expect(week).toContain('Trades: 1'); // one position, not two
+      expect(week).toContain('Pips: +20.0'); // and the days add up to it
+    });
+  });
+
   it('says so when nothing closed today', async () => {
     const t = await answer('/stats_daily', { env, now: NOW });
     expect(t).toContain('Trades: 0');
-    expect(t).toContain('No trades closed in this period.');
+    expect(t).toContain('Nothing moved in this period.');
   });
 
   it('totals the day: count, pips and the split', async () => {

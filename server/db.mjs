@@ -388,6 +388,9 @@ export async function openTrades(env = process.env) {
            break_even, break_even_stop, targets, targets_hit,
            -- Not needed to resolve one, but the header card shows them.
            entry_type, banked_pips,
+           -- Which targets are already timed, so advanceTrade can tell a
+           -- slot it must stamp from one it must leave exactly as it is.
+           target_times,
            extract(epoch from bar_time)::double precision as bar_time,
            extract(epoch from detected_at)::double precision as detected_at
     from signals
@@ -454,7 +457,7 @@ export async function recentSignals(
            direction, entry, stop_loss, take_profit, targets, targets_hit, stop_pips, break_even, break_even_stop,
            result, exit_price,
            extract(epoch from exit_at)::double precision     as exit_at,
-           bars_held, result_pips, banked_pips
+           bars_held, result_pips, banked_pips, target_times
     from signals
     where strategy = any(${strategies})
       and (${symbol}::text is null or symbol = ${symbol})
@@ -573,7 +576,30 @@ export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = 
     )
     update signals s
        set targets_hit = greatest(coalesce(s.targets_hit, 0), ${targetsHit}),
-           banked_pips = coalesce(${banked}, s.banked_pips)
+           banked_pips = coalesce(${banked}, s.banked_pips),
+           /*
+            * Stamp the slots that are filled and not yet timed. A slot that
+            * already holds a time keeps it: this statement runs on every
+            * scan that backfills a pip figure, and re-stamping would drag a
+            * target banked on Monday into whichever day the backfill ran,
+            * moving pips between periods that have already been reported.
+            *
+            * now(), not the candle's time: the scanner runs minutes after
+            * the bar it is reading, and the few minutes are immaterial
+            * against a window that is a whole day. What matters is that the
+            * value is written once and never moves.
+            */
+           target_times = (
+             select jsonb_agg(
+                      case
+                        when coalesce(s.target_times -> (i - 1), 'null'::jsonb) <> 'null'::jsonb
+                          then s.target_times -> (i - 1)
+                        when i <= greatest(coalesce(s.targets_hit, 0), ${targetsHit})
+                          then to_jsonb(extract(epoch from now())::double precision)
+                        else 'null'::jsonb
+                      end order by i)
+               from generate_series(1, coalesce(jsonb_array_length(s.targets), 0)) as i
+           )
       from prev
      where s.id = ${id}
        and s.result = 'open'
@@ -585,17 +611,25 @@ export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = 
 }
 
 /**
- * Every trade that CLOSED inside a window, for the bot's period stats.
+ * Every trade that COULD have contributed to a window, for the period stats.
  *
- * By exit_at, not bar_time: a position entered on Friday and closed on
- * Monday is Monday's result, because that is when the money moved. The same
- * rule the results image applies, and the reason both call `buildPeriod`
- * rather than counting rows themselves.
+ * Not "every trade that closed in it". A position that banked TP1 inside the
+ * window and is still running belongs to it too: that third is closed and out
+ * of the market, so its pips are as real as a finished trade's, and leaving
+ * it out was the whole complaint. Which rows actually contributed, and how
+ * much, is `buildPeriod`'s judgement — this is only the net it casts.
+ *
+ * The net is deliberately wider than the answer rather than narrower. A trade
+ * entered after the window ended cannot have moved in it, and one that closed
+ * before it began had already been credited in full, so both are excluded;
+ * everything else is handed over and may well be scored at zero. Getting this
+ * filter subtly wrong would silently drop pips from a total, which is the one
+ * failure a reader cannot see.
  *
  * Unbounded by design — a week of signals is tens of rows, and a limit here
  * would silently truncate a total rather than fail.
  */
-export async function closedBetween(from, to, env = process.env, strategies = STRATEGIES) {
+export async function periodRows(from, to, env = process.env, strategies = STRATEGIES) {
   const q = sql(env);
   return q`
     select id, strategy, symbol, timeframe,
@@ -604,13 +638,12 @@ export async function closedBetween(from, to, env = process.env, strategies = ST
            direction, entry, stop_loss, targets, targets_hit, stop_pips,
            result, exit_price,
            extract(epoch from exit_at)::double precision     as exit_at,
-           result_pips, banked_pips
+           result_pips, banked_pips, target_times
     from signals
     where strategy = any(${strategies})
-      and result <> 'open'
-      and exit_at >= to_timestamp(${from})
-      and exit_at <  to_timestamp(${to})
-    order by exit_at asc`;
+      and bar_time < to_timestamp(${to})
+      and (exit_at is null or exit_at >= to_timestamp(${from}))
+    order by bar_time asc`;
 }
 
 /**

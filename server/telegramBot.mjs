@@ -19,7 +19,7 @@
  * showed another.
  */
 import { buildPeriod, periodLabel, periodRange } from './strategy.bundle.mjs';
-import { closedBetween } from './db.mjs';
+import { periodRows } from './db.mjs';
 import { notifyConfig, sendTelegram } from './notify.mjs';
 
 /**
@@ -59,6 +59,12 @@ export function parseCommand(text) {
  * Trades is the whole count and the split adds up to it, including any
  * trade that expired unmeasured — a breakdown that does not reconcile with
  * its own total is worse than no breakdown, because a reader will trust it.
+ *
+ * A trade is counted on the day it first banks something, and the pips it
+ * makes afterwards are credited to the days it makes them on. So a period
+ * can carry pips while counting no trades — a position that banked TP1
+ * yesterday and TP2 today is one trade, yesterday's. That reads as a
+ * contradiction unless it is said out loud, so it is.
  */
 export function formatStats(period, result, label) {
   const lines = [
@@ -77,8 +83,10 @@ export function formatStats(period, result, label) {
     );
     // Only shown when it happened, so the usual message stays three lines.
     if (result.expired > 0) lines.push(`❔ Expired: ${result.expired}`);
+  } else if (result.totalPips !== 0) {
+    lines.push('', 'From trades counted on an earlier day.');
   } else {
-    lines.push('', 'No trades closed in this period.');
+    lines.push('', 'Nothing moved in this period.');
   }
   lines.push('', `Times are ${ZONE}.`);
   return lines.join('\n');
@@ -95,7 +103,7 @@ export async function answer(command, { env = process.env, now = Date.now() } = 
   const period = command === '/stats_daily' ? 'day' : 'week';
 
   const { from, to } = periodRange(period, now);
-  const rows = await closedBetween(from, to, env);
+  const rows = await periodRows(from, to, env);
   const result = buildPeriod(rows, { period, anchor: now });
   return formatStats(period, result, periodLabel(period, now));
 }

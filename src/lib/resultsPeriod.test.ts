@@ -197,3 +197,156 @@ describe('periodLabel', () => {
     for (const part of ['24', '30', '2026']) expect(label).toContain(part);
   });
 });
+
+/**
+ * A running trade that has banked a target.
+ *
+ * The complaint this answers: a position that hit TP1 and was still open
+ * contributed NOTHING to the day, although a third of it was closed and the
+ * pips were made. These pin the rule that replaced it — a period is credited
+ * with what the trade gained inside it, and counted once, on the day it
+ * first banked something.
+ */
+describe('buildPeriod with a running trade', () => {
+  /** EUR/USD long from 1.1000, targets 22/44/66 pips out. */
+  const running = (over: Partial<StoredSignal>): StoredSignal =>
+    row({
+      symbol: 'EUR/USD',
+      direction: 'LONG',
+      entry: 1.1,
+      targets: [1.1022, 1.1044, 1.1066],
+      result: 'open',
+      result_pips: null,
+      exit_at: null,
+      ...over,
+    });
+
+  it('credits the day a target banks, while the trade is still open', () => {
+    const r = buildPeriod([running({ targets_hit: 1, target_times: [midnight + 3600, null, null] })], {
+      period: 'day',
+      anchor: MON,
+    });
+    expect(r.totalPips).toBeCloseTo(22, 6);
+    expect(r.trades).toBe(1);
+    expect(r.tp).toBe(1);
+    expect(r.wins).toBe(1);
+    // A banked target cannot be given back, so it is never a pending result.
+    expect(r.sl + r.be + r.expired).toBe(0);
+  });
+
+  it('shows nothing for a running trade that has banked nothing', () => {
+    const r = buildPeriod([running({ targets_hit: 0, target_times: [null, null, null] })], {
+      period: 'day',
+      anchor: MON,
+    });
+    expect(r.trades).toBe(0);
+    expect(r.totalPips).toBe(0);
+    expect(r.points).toHaveLength(0);
+  });
+
+  /**
+   * The spread-across-days case, which is the whole reason the credit is a
+   * difference rather than a total. Each day takes only what it added, so no
+   * pip is reported twice.
+   */
+  describe('a trade that banks across three days', () => {
+    // TP1 Monday, TP2 Tuesday, closed at TP3 Wednesday for the full 66.
+    const trade = running({
+      targets_hit: 3,
+      target_times: [midnight + 3600, midnight + DAY + 3600, midnight + 2 * DAY + 3600],
+      result: 'tp3',
+      result_pips: 66,
+      exit_at: midnight + 2 * DAY + 3600,
+    });
+    const WED = MON + 2 * DAY * 1000;
+    const day = (anchor: number) => buildPeriod([trade], { period: 'day', anchor });
+
+    it('gives each day only the distance gained that day', () => {
+      expect(day(MON).totalPips).toBeCloseTo(22, 6);
+      expect(day(MON + DAY * 1000).totalPips).toBeCloseTo(22, 6);
+      expect(day(WED).totalPips).toBeCloseTo(22, 6);
+    });
+
+    it('counts the position once, on the day it first banked', () => {
+      expect(day(MON).trades).toBe(1);
+      expect(day(MON).tp).toBe(1);
+      // Tuesday and Wednesday carry its pips without counting it again —
+      // one position must not read as three in a week.
+      expect(day(MON + DAY * 1000).trades).toBe(0);
+      expect(day(WED).trades).toBe(0);
+    });
+
+    it('adds up: the days sum to the week, and the week counts one trade', () => {
+      const week = buildPeriod([trade], { period: 'week', anchor: WED });
+      const days = day(MON).totalPips + day(MON + DAY * 1000).totalPips + day(WED).totalPips;
+      expect(week.totalPips).toBeCloseTo(66, 6);
+      expect(week.totalPips).toBeCloseTo(days, 6);
+      expect(week.trades).toBe(1);
+      expect(week.tp).toBe(1);
+    });
+  });
+
+  it('gives a stop-out after a banked target only the rest of the move', () => {
+    // Banked TP1 (+22) on Monday, the remainder stopped at break-even on
+    // Tuesday: the trade's final figure is still 22, so Tuesday adds zero.
+    const trade = running({
+      targets_hit: 1,
+      target_times: [midnight + 3600, null, null],
+      result: 'tp1',
+      result_pips: 22,
+      exit_at: midnight + DAY + 3600,
+    });
+    expect(buildPeriod([trade], { period: 'day', anchor: MON }).totalPips).toBeCloseTo(22, 6);
+    const tue = buildPeriod([trade], { period: 'day', anchor: MON + DAY * 1000 });
+    expect(tue.totalPips).toBeCloseTo(0, 6);
+    expect(tue.trades).toBe(0);
+  });
+
+  it('uses yen pips for a yen cross', () => {
+    const trade = running({
+      symbol: 'USD/JPY',
+      entry: 155.0,
+      targets: [155.22, 155.44, 155.66],
+      targets_hit: 1,
+      target_times: [midnight + 3600, null, null],
+    });
+    expect(buildPeriod([trade], { period: 'day', anchor: MON }).totalPips).toBeCloseTo(22, 6);
+  });
+
+  it('reads a short the right way round', () => {
+    const trade = running({
+      direction: 'SHORT',
+      entry: 1.1,
+      targets: [1.0978, 1.0956, 1.0934],
+      targets_hit: 1,
+      target_times: [midnight + 3600, null, null],
+    });
+    expect(buildPeriod([trade], { period: 'day', anchor: MON }).totalPips).toBeCloseTo(22, 6);
+  });
+});
+
+/**
+ * 0012 deliberately leaves closed history untimed. These pin that such rows
+ * keep behaving exactly as they did, so adding the column cannot silently
+ * restate a day or a week this system has already reported.
+ */
+describe('buildPeriod on rows with no target_times', () => {
+  it('credits the whole result to the day the trade closed', () => {
+    const r = buildPeriod(
+      [row({ result: 'tp2', result_pips: 44, exit_at: midnight + 3600, target_times: null })],
+      { period: 'day', anchor: MON },
+    );
+    expect(r.totalPips).toBeCloseTo(44, 6);
+    expect(r.trades).toBe(1);
+    expect(r.tp).toBe(1);
+  });
+
+  it('ignores a trade that closed before the window', () => {
+    const r = buildPeriod(
+      [row({ result: 'tp2', result_pips: 44, exit_at: midnight - 3600, target_times: null })],
+      { period: 'day', anchor: MON },
+    );
+    expect(r.trades).toBe(0);
+    expect(r.totalPips).toBe(0);
+  });
+});

@@ -199,7 +199,7 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
   const rate = spec.trades > 0 ? Math.round((spec.wins / spec.trades) * 100) : 0;
   ctx.fillText(
     spec.trades === 0
-      ? 'No trades closed in this period'
+      ? 'No trades counted in this period'
       : `${spec.wins} of ${spec.trades} hit target  ·  ${rate}% win rate  ·  ${spec.title}`,
     pad,
     y,
