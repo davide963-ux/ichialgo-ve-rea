@@ -36,6 +36,7 @@ import {
   setDriver,
   signalStats,
   advanceTrade,
+  armBreakEven,
   countSignalsSince,
   lastRun,
   startRun,
@@ -482,6 +483,41 @@ run('db.mjs against PostgreSQL', () => {
       expect(open.banked_pips).toBeNull();
       // The progress itself is kept: the trade has still reached that target.
       expect(Number(open.targets_hit)).toBe(1);
+    });
+  });
+
+  /**
+   * The break-even gate. The replay reports the move on every scan from the
+   * moment it happens until the trade closes, so without this the group
+   * would get the same message every five minutes for hours.
+   */
+  describe('armBreakEven — telling the group once', () => {
+    it('records the move and calls it news exactly once', async () => {
+      await recordSignals([row()], env);
+      expect(await armBreakEven({ id: row().id }, env)).toBe(true);
+      // Every later scan still sees the stop at break-even. None is news.
+      expect(await armBreakEven({ id: row().id }, env)).toBe(false);
+      expect(await armBreakEven({ id: row().id }, env)).toBe(false);
+    });
+
+    it('stamps the row so the page can see where the stop is', async () => {
+      await recordSignals([row()], env);
+      expect((await openTrades(env))[0].break_even_at).toBeNull();
+      await armBreakEven({ id: row().id }, env);
+      expect(Number((await openTrades(env))[0].break_even_at)).toBeGreaterThan(0);
+    });
+
+    it('is not news on a trade that has already closed', async () => {
+      await recordSignals([row()], env);
+      await closeTrade(
+        { id: row().id, result: 'sl', exitPrice: 1.098, exitAt: 1_700_007_200, barsHeld: 2, resultPips: -20, targetsHit: 0 },
+        env,
+      );
+      expect(await armBreakEven({ id: row().id }, env)).toBe(false);
+    });
+
+    it('is not news for a trade that does not exist', async () => {
+      expect(await armBreakEven({ id: 'nothing' }, env)).toBe(false);
     });
   });
 

@@ -182,6 +182,33 @@ export function formatSignal(row) {
 }
 
 /**
+ * The stop has moved to break-even.
+ *
+ * What it is worth saying: from here the trade cannot take money off the
+ * table. Anyone following it can stop watching their stop, which is the
+ * thing people actually sit over. It is not a result, so it is deliberately
+ * quieter than a target message — no medal, no pip figure, because nothing
+ * has been banked.
+ *
+ * The locked stop is quoted at its real price rather than described as
+ * "entry": the rule moves it a pip or so PAST the entry so the scratch
+ * covers the spread instead of paying it, and saying "break-even" while the
+ * stop sits somewhere else is the kind of small lie that costs trust.
+ */
+export function formatBreakEven(trade) {
+  return [
+    '\ud83d\udd12 STOP MOVED TO BREAK-EVEN',
+    '',
+    `\ud83d\udcca Pair: ${trade.symbol}`,
+    `${markOf(trade.direction)} Direction: ${sideOf(trade.direction)}`,
+    `\ud83c\udfaf Entry: ${priceOf(trade.symbol, trade.entry)}`,
+    `\ud83d\udee1 New stop: ${priceOf(trade.symbol, trade.break_even_stop)}`,
+    '',
+    'This trade can no longer lose. Targets unchanged.',
+  ].join('\n');
+}
+
+/**
  * A target banked on a trade that is still running.
  *
  * Arguably the most useful message the system sends: it is the moment a

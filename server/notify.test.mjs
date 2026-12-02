@@ -15,6 +15,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
+  formatBreakEven,
   formatProgress,
   formatResolution,
   formatSignal,
@@ -146,6 +147,44 @@ describe('formatSignal', () => {
     // The message is sent WITHOUT parse_mode precisely so this can never
     // bite, but an accidental '*' or '_' would still read as noise.
     expect(formatSignal(signalRow())).not.toMatch(/[*_`<>]/);
+  });
+});
+
+describe('formatBreakEven', () => {
+  const trade = { symbol: 'EUR/USD', direction: 'LONG', entry: 1.1, break_even_stop: 1.1001 };
+
+  it('says what moved and what the stop is now', () => {
+    const t = formatBreakEven(trade);
+    expect(t).toContain('STOP MOVED TO BREAK-EVEN');
+    expect(t).toContain('Pair: EUR/USD');
+    expect(t).toContain('Direction: BUY');
+    expect(t).toContain('Entry: 1.10000');
+    expect(t).toContain('New stop: 1.10010');
+    expect(t).toContain('This trade can no longer lose.');
+  });
+
+  /**
+   * The rule locks the stop a pip PAST the entry so the scratch covers the
+   * spread. Quoting "entry" as the new stop would be a small lie, and the
+   * whole value of this message is that it can be trusted without checking.
+   */
+  it('quotes the locked stop, not the entry', () => {
+    expect(formatBreakEven(trade)).not.toContain('New stop: 1.10000');
+  });
+
+  it('promises no pips, because nothing has been banked', () => {
+    expect(formatBreakEven(trade)).not.toMatch(/pips/);
+  });
+
+  it('reads a short the right way round', () => {
+    const t = formatBreakEven({ symbol: 'USD/JPY', direction: 'SHORT', entry: 155, break_even_stop: 154.99 });
+    expect(t).toContain('Direction: SELL');
+    expect(t).toContain('Entry: 155.000');
+    expect(t).toContain('New stop: 154.990');
+  });
+
+  it('contains no Markdown or HTML Telegram could reject', () => {
+    expect(formatBreakEven(trade)).not.toMatch(/[*_`<>]/);
   });
 });
 

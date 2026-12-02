@@ -563,6 +563,112 @@ run('runScan end to end', () => {
   });
 
   /**
+   * The break-even announcement, end to end.
+   *
+   * The replay reports the move on every scan from the moment it happens
+   * until the trade closes, so the only thing standing between the group
+   * and a message every five minutes is the database gate. That is what is
+   * worth proving here rather than in a unit test.
+   */
+  describe('when the stop moves to break-even', () => {
+    /**
+     * Put a trade's levels where the window reached: break-even triggers
+     * early in the move, with the targets and the stop beyond anything the
+     * window touches, so the run arms the lock and nothing else.
+     */
+    const armable = async ({ targetsReached = false } = {}) => {
+      window = { from: 0, to: 300 };
+      await runScan({ env, now: Date.now() });
+      const [trade] = await openTrades(env);
+      expect(trade, 'the fixture must leave a trade open').toBeTruthy();
+
+      /**
+       * Every scanned pair opens a trade off the same fixture, and the rest
+       * of them resolve normally on the next run. Dropping them leaves one
+       * trade in play, so `armed` and `resolved` are exact rather than
+       * "at least one" — a count that can be satisfied by something else is
+       * not an assertion.
+       */
+      await pool.query('delete from signals where id <> $1 and result = $2', [trade.id, 'open']);
+
+      const entryIdx = candles.findIndex((c) => c.time === Number(trade.bar_time));
+      const after = candles.slice(entryIdx + 1, 300);
+      const long = trade.direction === 'LONG';
+      const entry = Number(trade.entry);
+      const best = long ? Math.max(...after.map((c) => c.high)) : Math.min(...after.map((c) => c.low));
+      const worst = long ? Math.min(...after.map((c) => c.low)) : Math.max(...after.map((c) => c.high));
+      const reach = best - entry;
+      const far = Math.abs(reach) * 3;
+
+      /**
+       * The trigger sits a third of the way into the move, so the window
+       * crosses it. The LOCK is put beyond anything the window touches,
+       * which is not where the real rule puts it — the rule locks a pip
+       * past entry. That is deliberate: with a realistic lock the fixture
+       * retraces through it and the trade STOPS OUT inside the same replay,
+       * which is a closed trade and a different test. What is under test
+       * here is that the move is announced exactly once, so the stop is
+       * placed where it cannot also end the trade.
+       */
+      const trigger = entry + reach * 0.33;
+      const lock = long ? worst - far : worst + far;
+      // Targets reached or not, as asked; the stop always out of range.
+      const targets = targetsReached
+        ? [entry + reach * 0.5, long ? best + far : best - far, long ? best + far * 2 : best - far * 2]
+        : [long ? best + far : best - far, long ? best + far * 2 : best - far * 2, long ? best + far * 3 : best - far * 3];
+
+      await pool.query(
+        `update signals set targets = $1::jsonb, take_profit = $2, stop_loss = $3,
+                            break_even = $4, break_even_stop = $5
+          where id = $6`,
+        [JSON.stringify(targets), targets[2], long ? worst - far * 2 : worst + far * 2, trigger, lock, trade.id],
+      );
+      return trade;
+    };
+
+    it('announces the move once, however many times it is re-scanned', async () => {
+      const notifyEnv = { ...env, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '42' };
+      const trade = await armable();
+
+      sent.length = 0;
+      const second = await runScan({ env: notifyEnv, now: Date.now() });
+      expect(second.resolved, 'the trade must still be running, not closed').toBe(0);
+      expect(second.armed).toBe(1);
+      const locked = sent.filter((m) => m.includes('STOP MOVED TO BREAK-EVEN'));
+      expect(locked.length).toBe(1);
+      expect(locked[0]).toContain(trade.symbol);
+
+      // The replay still sees the stop at break-even on every later scan.
+      // None of them is news. This is the gate the whole design rests on.
+      sent.length = 0;
+      const third = await runScan({ env: notifyEnv, now: Date.now() });
+      expect(third.armed).toBe(0);
+      expect(sent.filter((m) => m.includes('STOP MOVED TO BREAK-EVEN'))).toEqual([]);
+    });
+
+    it('records the move on the row even when it says nothing', async () => {
+      const trade = await armable({ targetsReached: true });
+      const notifyEnv = { ...env, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '42' };
+
+      sent.length = 0;
+      const second = await runScan({ env: notifyEnv, now: Date.now() });
+
+      /**
+       * A target banked in the same run, so the lock is recorded silently:
+       * "your stop is safe" after "TP1 banked" reads backwards, and the
+       * target message already says the trade cannot lose.
+       */
+      expect(second.armed).toBe(0);
+      expect(sent.filter((m) => m.includes('STOP MOVED TO BREAK-EVEN'))).toEqual([]);
+      expect(sent.some((m) => m.includes('TARGET HIT'))).toBe(true);
+
+      // Recorded all the same, so it can never fire later.
+      const row = (await recentSignals({}, env)).find((r) => r.id === trade.id);
+      expect(Number(row.break_even_at)).toBeGreaterThan(0);
+    });
+  });
+
+  /**
    * A BAR IS RECORDED ON THE FIRST SCAN AFTER IT CLOSES.
    *
    * The old guard skipped any signal whose bar was the NEWEST in the

@@ -1,0 +1,31 @@
+-- When the stop moved to break-even, so the move can be ANNOUNCED once.
+--
+-- WHY THIS NEEDS A COLUMN
+-- ──────────────────────
+-- The break-even move is replayed from the entry bar on every scan. That is
+-- the right way to DECIDE it -- it is a pure function of the stored ticket
+-- and the candles, and a column holding the decision could only disagree
+-- with them -- but it means the scanner is told "this trade has moved to
+-- break-even" on every run from the moment it happens until the trade
+-- closes. Announcing from that would post the same message every five
+-- minutes for hours.
+--
+-- The same problem targets_hit has, and the same answer: the database is
+-- what decides whether something is news. The arming is written under a
+-- `break_even_at is null` gate, and only a write is announced, so the
+-- message goes out exactly once however many times the replay recomputes it.
+--
+-- NOT A RECORD OF THE RULE, A RECORD OF THE TELLING
+-- ────────────────────────────────────────────────
+-- Nothing reads this to work out where the stop is; the replay still does
+-- that, from break_even and break_even_stop, which are the ticket as it was
+-- set. This column answers one question only: has the group been told yet.
+-- That is why it is a timestamp of the scan rather than of the candle -- it
+-- is when the message went out, not when price crossed the trigger.
+alter table signals add column if not exists break_even_at timestamptz;
+
+-- Trades already running are deliberately left null, so the first scan after
+-- this deploys records where each one stands. Most of them will record it
+-- silently: the message is only sent when NO target has banked yet, because
+-- once one has, the group has already been told the trade cannot lose and a
+-- "stop moved to break-even" after that reads backwards. See armBreakEven.

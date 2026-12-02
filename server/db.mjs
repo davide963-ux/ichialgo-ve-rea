@@ -391,6 +391,8 @@ export async function openTrades(env = process.env) {
            -- Which targets are already timed, so advanceTrade can tell a
            -- slot it must stamp from one it must leave exactly as it is.
            target_times,
+           -- Whether the break-even move has been recorded and announced.
+           extract(epoch from break_even_at)::double precision as break_even_at,
            extract(epoch from bar_time)::double precision as bar_time,
            extract(epoch from detected_at)::double precision as detected_at
     from signals
@@ -457,7 +459,8 @@ export async function recentSignals(
            direction, entry, stop_loss, take_profit, targets, targets_hit, stop_pips, break_even, break_even_stop,
            result, exit_price,
            extract(epoch from exit_at)::double precision     as exit_at,
-           bars_held, result_pips, banked_pips, target_times
+           bars_held, result_pips, banked_pips, target_times,
+           extract(epoch from break_even_at)::double precision as break_even_at
     from signals
     where strategy = any(${strategies})
       and (${symbol}::text is null or symbol = ${symbol})
@@ -608,6 +611,34 @@ export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = 
   if (rows.length === 0) return false;
   // News only when it actually went further than the row had ever been.
   return Number(rows[0].previous_hit) < targetsHit;
+}
+
+/**
+ * Record that a trade's stop has moved to break-even. True only if THIS call
+ * is the one that recorded it.
+ *
+ * The gate is the whole point. The break-even move is replayed from the
+ * entry bar on every scan, so the scanner is told about it on every run from
+ * the moment it happens until the trade closes; announcing from that would
+ * post the same message every five minutes. `break_even_at is null` makes the
+ * UPDATE itself the test for whether this is news — the same discipline as
+ * recordSignals returning inserted ids and advanceTrade carrying the previous
+ * count. What is new is what the database accepted, never what the replay
+ * recomputed.
+ *
+ * Nothing reads this to decide where the stop is; the replay still does that
+ * from the ticket. This answers one question: has it been recorded yet.
+ */
+export async function armBreakEven({ id }, env = process.env) {
+  const q = sql(env);
+  const rows = await q`
+    update signals
+       set break_even_at = now()
+     where id = ${id}
+       and result = 'open'
+       and break_even_at is null
+    returning id`;
+  return rows.length > 0;
 }
 
 /**

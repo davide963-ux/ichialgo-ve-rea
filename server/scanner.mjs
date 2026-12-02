@@ -77,8 +77,8 @@ import {
 } from './strategy.bundle.mjs';
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
-import { advanceTrade, closeTrade, finishRun, openTrades, recordSignals, startRun } from './db.mjs';
-import { formatProgress, formatResolution, formatSignal, notify } from './notify.mjs';
+import { advanceTrade, armBreakEven, closeTrade, finishRun, openTrades, recordSignals, startRun } from './db.mjs';
+import { formatBreakEven, formatProgress, formatResolution, formatSignal, notify } from './notify.mjs';
 
 /**
  * Bars to fetch per pair.
@@ -445,6 +445,12 @@ export function resolveOpenTrade(trade, candles) {
   return {
     done: false,
     targetsHit: hit,
+    /**
+     * Whether the stop has moved to break-even. Recomputed every run like
+     * everything else here, so the database decides whether it is news —
+     * see armBreakEven.
+     */
+    movedToBreakEven: state.movedToBreakEven === true,
     bankedPips:
       hit === 0 || furthest === null
         ? null
@@ -472,6 +478,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
   let resolved = 0;
   /** Targets banked on trades that are still running. */
   let advanced = 0;
+  /** Stops moved to break-even and announced this run. */
+  let armed = 0;
   let scanned = 0;
   /**
    * Signals dropped because the database still held an open trade for that
@@ -524,20 +532,45 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
             closedThisRun.add(trade.id);
             announcements.push(formatResolution(trade, outcome));
           }
-        } else if (outcome && outcome.targetsHit > 0) {
+        } else if (outcome) {
           /**
-           * Running, with at least one target banked. The resolver says so
-           * on EVERY scan from here until the trade closes, so the database
-           * decides whether this is news: advanceTrade only writes when the
-           * trade has gone further than the row has ever recorded, and only
-           * a write is announced. Without that gate this would post "TP2
-           * banked" every fifteen minutes.
+           * Still running. Both of these are recomputed on EVERY scan from
+           * the moment they happen until the trade closes, so neither can
+           * be announced from what the resolver says: the database decides
+           * what is news. armBreakEven and advanceTrade each only write
+           * when the row has not recorded this yet, and only a write is
+           * announced. Without those gates this would post the same two
+           * messages every five minutes for hours.
+           *
+           * Break-even FIRST, and separately rather than as an else-branch.
+           * A single scan replays every bar since the entry, so one run can
+           * see the stop move at one bar and a target fill at a later one;
+           * reporting the lock before the target is the order they happened
+           * in and the order they make sense in.
            */
+          if (outcome.movedToBreakEven && (await armBreakEven({ id: trade.id }, env))) {
+            /**
+             * Recorded always, announced only while nothing has banked.
+             *
+             * Targets sit at multiples of the risk and the risk is at least
+             * minStopPips, so TP1 is at or beyond the break-even trigger: a
+             * trade whose target has already filled has had the better news
+             * already, and "your stop is now safe" arriving after "TP1
+             * banked" reads backwards. The write still happens so the state
+             * is recorded once and cannot fire later.
+             */
+            if ((trade.targets_hit ?? 0) === 0 && outcome.targetsHit === 0) {
+              armed++;
+              announcements.push(formatBreakEven(trade));
+            }
+          }
+
           if (
-            await advanceTrade(
+            outcome.targetsHit > 0 &&
+            (await advanceTrade(
               { id: trade.id, targetsHit: outcome.targetsHit, bankedPips: outcome.bankedPips },
               env,
-            )
+            ))
           ) {
             advanced++;
             const total = Array.isArray(trade.targets) && trade.targets.length > 0 ? trade.targets.length : 1;
@@ -687,6 +720,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     resolved,
     /** Targets banked this run on trades that are still open. */
     advanced,
+    armed,
     blockedByOpen,
     /** Echoed so a run log says which history it belongs to. */
     signalsFrom: cfg.signalsFrom,

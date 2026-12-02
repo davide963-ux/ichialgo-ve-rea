@@ -200,7 +200,7 @@ describe('resolveOpenTrade', () => {
     // announced before the trade finishes.
     // bankedPips is null, not 0: nothing has been reached, which is a
     // different statement from "reached break-even".
-    expect(resolveOpenTrade(openTrade(), candles)).toEqual({ done: false, targetsHit: 0, bankedPips: null });
+    expect(resolveOpenTrade(openTrade(), candles)).toEqual({ done: false, targetsHit: 0, movedToBreakEven: false, bankedPips: null });
   });
 
   it('reports targets already banked while the trade is still running', () => {
@@ -226,7 +226,7 @@ describe('resolveOpenTrade', () => {
     // The ENTRY bar reaches the target. It must not close the trade here,
     // and must not count that reach as a banked target either.
     const candles = [bar(1000, entry, take_profit + 0.001, entry, entry), bar(2000, entry, entry, entry, entry)];
-    expect(resolveOpenTrade(openTrade(), candles)).toEqual({ done: false, targetsHit: 0, bankedPips: null });
+    expect(resolveOpenTrade(openTrade(), candles)).toEqual({ done: false, targetsHit: 0, movedToBreakEven: false, bankedPips: null });
   });
 
   it('closes at the target and reports the gain in pips', () => {
