@@ -50,8 +50,8 @@ export type { Period, PeriodResult } from '../../lib/resultsPeriod';
  * happens to look similar. FontBook is the one thing the two renderers
  * disagree about — see resultsImage.ts.
  */
-export { paintResults, SIZES, UI_WEIGHTS, NUM_WEIGHTS, BROWSER_FONTS } from '../../lib/resultsImage';
-export type { FontBook, ImageFormat, ImageSpec } from '../../lib/resultsImage';
+export { paintResults, SIZES, UI_WEIGHTS, NUM_WEIGHTS, BROWSER_FONTS, LOGO_SRC } from '../../lib/resultsImage';
+export type { FontBook, ImageFormat, ImageSpec, LogoArt, PaintOptions } from '../../lib/resultsImage';
 export { PAIRS, getPair } from '../../config/pairs';
 export { ICHIMOKU } from '../../config/ichimokuStrategy';
 export type { EntryType, IchimokuConfig } from '../../config/ichimokuStrategy';

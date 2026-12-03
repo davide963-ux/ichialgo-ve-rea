@@ -1950,3 +1950,14 @@ select.input {
   border: 1px solid var(--mint);
   border-radius: var(--r-md);
 }
+
+/* The brand mark. A raster logo rather than the drawn one: it is the real
+   artwork, and its dark outlines are TRANSPARENT, so they take whatever is
+   behind them — which is why it sits on the nav's translucent bar without a
+   visible box around it. */
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  display: block;
+  flex-shrink: 0;
+}

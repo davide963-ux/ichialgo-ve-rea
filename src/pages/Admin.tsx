@@ -28,7 +28,7 @@ import { formatPrice } from '../lib/format';
 import { formatAgo } from '../lib/time';
 import { openPips, signedPips } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
-import { SIZES, drawResults, type ImageFormat } from '../lib/resultsImage';
+import { SIZES, drawResults, loadLogo, type ImageFormat, type LogoArt } from '../lib/resultsImage';
 import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
@@ -407,9 +407,25 @@ function ResultsImage({ signals }: { signals: readonly import('../hooks/useSigna
     };
   }, [signals, period, symbol, anchor, format]);
 
+  /**
+   * The brand mark is a PNG, so it cannot be drawn until it has decoded.
+   * It is loaded once and kept; until it arrives the image draws with the
+   * fallback mark rather than waiting, so the preview never sits blank.
+   */
+  const [logo, setLogo] = useState<LogoArt | null>(null);
   useEffect(() => {
-    if (canvas.current) drawResults(canvas.current, spec);
-  }, [spec]);
+    let live = true;
+    loadLogo().then((art) => {
+      if (live) setLogo(art);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (canvas.current) drawResults(canvas.current, spec, 2, logo);
+  }, [spec, logo]);
 
   const download = useCallback(() => {
     const el = canvas.current;

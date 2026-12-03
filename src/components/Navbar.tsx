@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { ActiveSignalsCard } from './ActiveSignalsCard';
-import { KumoMark } from './KumoMark';
 import { MarketStatus } from './MarketStatus';
 
 const LINKS = [
@@ -19,7 +18,7 @@ export function Navbar() {
     <header className="nav">
       <div className="nav-inner">
         <Link to="/" className="brand" aria-label="Ichialgo home">
-          <KumoMark />
+          <img className="brand-mark" src="/logo-mark.png" alt="" width={32} height={32} />
           <span className="brand-word">
             ICHI<b>ALGO</b>
           </span>

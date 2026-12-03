@@ -118,6 +118,36 @@ const signed = (v: number, digits = 1) =>
  * reflection of the previous one — worked out here because canvas has no
  * equivalent command.
  */
+/**
+ * The brand mark.
+ *
+ * `art` is the real logo, already decoded — a PNG cannot be loaded
+ * synchronously in either renderer, so whoever calls in does the awaiting
+ * and hands the result down. When it is absent the drawn mark below is used
+ * instead: an image that still appears, in the house colours, beats a hole
+ * where the logo should be because one asset did not load.
+ */
+function paintLogo(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  art: LogoArt | null,
+) {
+  if (art) {
+    ctx.drawImage(art as CanvasImageSource, x, y, size, size);
+    return;
+  }
+  drawLogo(ctx, x, y, size);
+}
+
+/**
+ * Anything a 2D context will accept as an image. Deliberately loose: the
+ * browser hands over an HTMLImageElement and @napi-rs/canvas its own Image,
+ * and this module must not know which it is in.
+ */
+export type LogoArt = { width: number; height: number };
+
 function drawLogo(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
   const s = size / 32;
   const P = (px: number, py: number) => [x + px * s, y + py * s] as const;
@@ -188,15 +218,47 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
  * line of real work and it is what stops the Telegram image and the admin
  * preview being two drawings of the same thing.
  */
-export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 2): HTMLCanvasElement {
+export function drawResults(
+  canvas: HTMLCanvasElement,
+  spec: ImageSpec,
+  scale = 2,
+  logo: LogoArt | null = null,
+): HTMLCanvasElement {
   const { w: W, h: H } = SIZES[spec.format];
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
-  paintResults(ctx, spec, scale);
+  paintResults(ctx, spec, { scale, logo });
   return canvas;
 }
+
+/**
+ * Decode the brand mark for the browser, once.
+ *
+ * Cached as a PROMISE rather than an image so that several draws racing on
+ * first paint share one load instead of starting three. Resolves to null on
+ * failure, because a results image without its logo is still a results
+ * image and an unhandled rejection here would take the admin page with it.
+ *
+ * Same origin, so drawing it does not taint the canvas — the admin page
+ * still downloads the PNG with toBlob afterwards.
+ */
+let logoPromise: Promise<LogoArt | null> | null = null;
+export function loadLogo(src = LOGO_SRC): Promise<LogoArt | null> {
+  if (logoPromise) return logoPromise;
+  logoPromise = new Promise((resolve) => {
+    if (typeof Image === 'undefined') return resolve(null);
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  return logoPromise;
+}
+
+/** Where the mark lives, for both the page and the server renderer. */
+export const LOGO_SRC = '/logo-mark.png';
 
 /**
  * Every mark on the image, against any 2D context.
@@ -207,12 +269,15 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
  * filters. `fonts` is the one thing the two renderers genuinely disagree
  * about; see FontBook.
  */
-export function paintResults(
-  ctx: CanvasRenderingContext2D,
-  spec: ImageSpec,
-  scale = 2,
-  F: FontBook = BROWSER_FONTS,
-): void {
+export interface PaintOptions {
+  scale?: number;
+  fonts?: FontBook;
+  /** The decoded brand mark, or null to draw the fallback. */
+  logo?: LogoArt | null;
+}
+
+export function paintResults(ctx: CanvasRenderingContext2D, spec: ImageSpec, opts: PaintOptions = {}): void {
+  const { scale = 2, fonts: F = BROWSER_FONTS, logo = null } = opts;
   const { w: W, h: H } = SIZES[spec.format];
   ctx.scale(scale, scale);
   ctx.textBaseline = 'alphabetic';
@@ -232,10 +297,17 @@ export function paintResults(
 
   // ── brand ────────────────────────────────────────────────────────────
   let y = pad + 10;
-  drawLogo(ctx, pad, y - 34, 56);
+  /**
+   * 68px, centred on the wordmark's cap height rather than on its baseline.
+   * The drawn fallback was a filled badge and carried at 56; the real mark
+   * is an open shape with transparent outlines, so it reads lighter and
+   * needs the extra size to hold its own beside 30px at weight 800.
+   */
+  const MARK = 68;
+  paintLogo(ctx, pad, y - 37, MARK, logo);
   ctx.fillStyle = INK.text;
   ctx.font = F.ui(800, 30);
-  ctx.fillText('ICHIALGO', pad + 72, y + 8);
+  ctx.fillText('ICHIALGO', pad + MARK + 16, y + 8);
   ctx.fillStyle = INK.muted;
   ctx.font = F.ui(600, 17);
   ctx.textAlign = 'right';

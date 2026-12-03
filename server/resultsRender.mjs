@@ -23,7 +23,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage } from '@napi-rs/canvas';
 import { NUM_WEIGHTS, SIZES, UI_WEIGHTS, paintResults } from './strategy.bundle.mjs';
 
 /**
@@ -71,6 +71,29 @@ export const SERVER_FONTS = {
 };
 
 /**
+ * The brand mark, decoded once per instance.
+ *
+ * Cached as a PROMISE so that concurrent requests on a warm instance share
+ * one decode rather than each doing their own, and resolved to null on
+ * failure: a results image without its logo is still a results image, and
+ * a missing asset must not turn a daily post into a 500.
+ *
+ * Read from public/ — the same file the website serves at /logo-mark.png,
+ * so the page and the picture cannot show different logos. vercel.json
+ * ships it with the functions, as it does the fonts.
+ */
+let logoPromise = null;
+export function loadLogo() {
+  if (logoPromise) return logoPromise;
+  const file = fileURLToPath(new URL('../public/logo-mark.png', import.meta.url));
+  logoPromise = loadImage(file).catch((err) => {
+    console.warn(`results image: brand mark did not load (${err?.message || err})`);
+    return null;
+  });
+  return logoPromise;
+}
+
+/**
  * Render a spec to PNG bytes.
  *
  * `scale` is 1 here where the browser uses 2: SIZES already gives the final
@@ -78,11 +101,12 @@ export const SERVER_FONTS = {
  * only because it is displaying into a CSS-sized element. Rendering at 2x
  * would post a 2160px image for no gain.
  */
-export function renderResultsPng(spec, scale = 1) {
+export async function renderResultsPng(spec, scale = 1) {
   registerFonts();
+  const logo = await loadLogo();
   const { w, h } = SIZES[spec.format];
   const canvas = createCanvas(w * scale, h * scale);
   const ctx = canvas.getContext('2d');
-  paintResults(ctx, spec, scale, SERVER_FONTS);
+  paintResults(ctx, spec, { scale, fonts: SERVER_FONTS, logo });
   return canvas.toBuffer('image/png');
 }

@@ -75,7 +75,7 @@ export default async function handler(req, res) {
     const rows = await periodRows(from, to, process.env);
     const result = buildPeriod(rows, { period, symbol, anchor });
 
-    const png = renderResultsPng({
+    const png = await renderResultsPng({
       title: symbol ?? 'All pairs',
       period: periodLabel(period, anchor),
       kicker: period === 'day' ? 'DAILY RESULTS' : 'WEEKLY RESULTS',

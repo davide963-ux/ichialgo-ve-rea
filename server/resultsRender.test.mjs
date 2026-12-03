@@ -88,24 +88,24 @@ describe('the fonts the image needs', () => {
 });
 
 describe('renderResultsPng', () => {
-  it('draws a real PNG at the formatic size', () => {
-    const { w, h } = pngSize(renderResultsPng(spec()));
+  it('draws a real PNG at the format\'s size', async () => {
+    const { w, h } = pngSize(await renderResultsPng(spec()));
     expect({ w, h }).toEqual({ w: 1080, h: 1080 });
   });
 
-  it('honours the other formats', () => {
-    expect(pngSize(renderResultsPng(spec({ format: 'portrait' })))).toEqual({ w: 1080, h: 1350 });
-    expect(pngSize(renderResultsPng(spec({ format: 'story' })))).toEqual({ w: 1080, h: 1920 });
+  it('honours the other formats', async () => {
+    expect(pngSize(await renderResultsPng(spec({ format: 'portrait' })))).toEqual({ w: 1080, h: 1350 });
+    expect(pngSize(await renderResultsPng(spec({ format: 'story' })))).toEqual({ w: 1080, h: 1920 });
   });
 
   /** A quiet day still has to produce a picture, not an exception. */
-  it('draws an empty period rather than throwing', () => {
-    const buf = renderResultsPng(spec({ points: [], byPair: [], trades: 0, wins: 0, totalPips: 0 }));
+  it('draws an empty period rather than throwing', async () => {
+    const buf = await renderResultsPng(spec({ points: [], byPair: [], trades: 0, wins: 0, totalPips: 0 }));
     expect(pngSize(buf)).toEqual({ w: 1080, h: 1080 });
   });
 
-  it('draws a losing period', () => {
-    const buf = renderResultsPng(
+  it('draws a losing period', async () => {
+    const buf = await renderResultsPng(
       spec({ totalPips: -31.4, wins: 1, points: [{ cum: -31.4, value: -31.4, won: false, label: 'x' }] }),
     );
     expect(buf.length).toBeGreaterThan(1000);
@@ -116,9 +116,9 @@ describe('renderResultsPng', () => {
    * nothing would still emit a valid PNG of the right size, so size alone
    * is not evidence that anything was painted.
    */
-  it('paints something, not an empty canvas', () => {
-    const drawn = renderResultsPng(spec());
-    const blank = renderResultsPng(spec({ points: [], byPair: [], trades: 0, wins: 0, totalPips: 0 }));
+  it('paints something, not an empty canvas', async () => {
+    const drawn = await renderResultsPng(spec());
+    const blank = await renderResultsPng(spec({ points: [], byPair: [], trades: 0, wins: 0, totalPips: 0 }));
     expect(drawn.length).not.toBe(blank.length);
     expect(drawn.length).toBeGreaterThan(20_000);
   });

@@ -50,6 +50,21 @@ describe('globToRegExp', () => {
   });
 });
 
+
+/**
+ * The directories an includeFiles glob names.
+ *
+ * Vercel's globs take brace expansion — its own docs use
+ * `{tests/**,fixtures/**}` for excludeFiles — so `{assets/fonts,public}/**`
+ * is two directories, not a literal one. Expanding it here is what lets the
+ * checks below be about real paths.
+ */
+function globDirs(glob) {
+  const brace = /^\{([^}]+)\}(.*)$/.exec(glob);
+  const parts = brace ? brace[1].split(',').map((p) => p.trim() + brace[2]) : [glob];
+  return parts.map((p) => p.replace(/\/?\*\*.*$/, '').replace(/\/$/, ''));
+}
+
 describe('vercel.json functions', () => {
   const patterns = Object.keys(config.functions ?? {});
   const files = apiFiles();
@@ -85,12 +100,13 @@ describe('vercel.json functions', () => {
       .flatMap((f) => (f.includeFiles ? [f.includeFiles] : []))
       .flat();
     for (const glob of asked) {
-      const dir = join(repo, glob.replace(/\/\*\*.*$/, ''));
-      expect(existsSync(dir), `vercel.json includeFiles "${glob}" points at nothing on disk`).toBe(true);
-      expect(
-        readdirSync(dir).length,
-        `vercel.json includeFiles "${glob}" matches an empty directory`,
-      ).toBeGreaterThan(0);
+      for (const dir of globDirs(glob)) {
+        expect(existsSync(join(repo, dir)), `vercel.json includeFiles "${glob}" -> "${dir}" is not on disk`).toBe(true);
+        expect(
+          readdirSync(join(repo, dir)).length,
+          `vercel.json includeFiles "${glob}" -> "${dir}" is an empty directory`,
+        ).toBeGreaterThan(0);
+      }
     }
   });
 
@@ -103,8 +119,9 @@ describe('vercel.json functions', () => {
     const asked = Object.values(config.functions ?? {})
       .flatMap((f) => (f.includeFiles ? [f.includeFiles] : []))
       .flat()
-      .map((g) => g.replace(/\/\*\*.*$/, ''));
+      .flatMap(globDirs);
     expect(asked, 'assets/fonts must be shipped with the functions').toContain('assets/fonts');
+    expect(asked, 'public must be shipped: the brand mark is drawn from it').toContain('public');
   });
 
   it('leaves no serverless entry point without a matching pattern', () => {
