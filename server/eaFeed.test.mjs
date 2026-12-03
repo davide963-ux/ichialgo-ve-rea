@@ -114,6 +114,76 @@ describe('eaPayload', () => {
   });
 });
 
+/**
+ * Properties the TERMINAL-SIDE parser depends on.
+ *
+ * mt5/Ichialgo.mq5 reads this payload with about 120 lines of hand-written
+ * string walking, because MQL5 has no JSON parser and a general one would
+ * be more code to be wrong. That parser is compiled in MetaEditor and
+ * cannot be run from here, so what can be checked is the other end of the
+ * contract: that this feed keeps emitting the narrow JSON it was written
+ * against. Each of these is a real way the EA would break while every
+ * other test here stayed green.
+ */
+describe('the JSON an MQL5 parser has to cope with', () => {
+  const body = JSON.stringify(eaPayload([row({ targets_hit: 2, break_even_at: 1796228126 })]));
+
+  it('has no exponential notation, which a naive number scan would truncate', () => {
+    expect(body).not.toMatch(/\d[eE][+-]?\d/);
+  });
+
+  it('keeps every price a plain decimal', () => {
+    for (const m of body.matchAll(/"(entry|sl|beStop)":([^,}]+)/g)) {
+      expect(m[2], m[1]).toMatch(/^-?\d+(\.\d+)?$/);
+    }
+  });
+
+  it('never emits null, which MQL5 would read as the price 0.0', () => {
+    expect(body).not.toContain('null');
+  });
+
+  /**
+   * THE MATCHING RULE ITSELF.
+   *
+   * The parser finds a field by searching for the key WITH BOTH QUOTES and
+   * then requiring a colon. That is what stops "be" matching the front of
+   * "beStop" — the closing quote does not line up — and it is subtle
+   * enough to be worth exercising rather than reasoning about. `lookup`
+   * below is that rule and nothing else, run against the real feed.
+   */
+  const lookup = (src, key, from, end) => {
+    const needle = `"${key}"`;
+    const at = src.indexOf(needle, from);
+    if (at < 0 || at >= end) return null;
+    let i = at + needle.length;
+    while (' \n\r\t'.includes(src[i])) i++;
+    if (src[i] !== ':') return null;
+    i++;
+    while (' \n\r\t'.includes(src[i])) i++;
+    return src.slice(i, end).match(/^("[^"]*"|\[[^\]]*\]|[^,}]+)/)?.[1] ?? null;
+  };
+
+  it('resolves every key to its own value, "be" and "beStop" included', () => {
+    const [sig] = eaPayload([row({ targets_hit: 2, break_even_at: 1796228126 })]).open;
+    const obj = JSON.stringify(sig);
+    for (const [key, value] of Object.entries(sig)) {
+      expect(lookup(obj, key, 0, obj.length), key).toBe(JSON.stringify(value));
+    }
+    // The one that would silently go wrong: "be" must not read beStop's price.
+    expect(lookup(obj, 'be', 0, obj.length)).toBe('true');
+    expect(lookup(obj, 'beStop', 0, obj.length)).toBe(String(sig.beStop));
+  });
+
+  it('is a flat array of flat objects, so a brace walk is enough', () => {
+    for (const sig of eaPayload([row()]).open) {
+      for (const [k, v] of Object.entries(sig)) {
+        if (Array.isArray(v)) expect(v.every((n) => typeof n === 'number'), k).toBe(true);
+        else expect(['string', 'number', 'boolean'], k).toContain(typeof v);
+      }
+    }
+  });
+});
+
 describe('eaTokenOk', () => {
   const h = (t) => ({ authorization: `Bearer ${t}` });
 
