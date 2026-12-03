@@ -9,7 +9,7 @@
  *
  * Both directions are checked here, against the real files.
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -67,6 +67,44 @@ describe('vercel.json functions', () => {
         `vercel.json declares "${pattern}" but no file under api/ matches it — Vercel will fail the build`,
       ).toBe(true);
     }
+  });
+
+  /**
+   * includeFiles is how a function gets a file it READS rather than
+   * imports. Vercel traces imports; it cannot see
+   * `readFileSync(new URL('../assets/fonts/...', import.meta.url))`, so the
+   * fonts the results image is drawn with only ship because this says so.
+   *
+   * A typo here does not fail the build. It deploys a function whose fonts
+   * are missing, and @napi-rs/canvas does not throw for a missing family —
+   * it falls back, and the image comes out with the wrong typeface and the
+   * wrong layout. That is why the glob is checked against real files.
+   */
+  it('includes files that actually exist, for every pattern that asks for them', () => {
+    const asked = Object.values(config.functions ?? {})
+      .flatMap((f) => (f.includeFiles ? [f.includeFiles] : []))
+      .flat();
+    for (const glob of asked) {
+      const dir = join(repo, glob.replace(/\/\*\*.*$/, ''));
+      expect(existsSync(dir), `vercel.json includeFiles "${glob}" points at nothing on disk`).toBe(true);
+      expect(
+        readdirSync(dir).length,
+        `vercel.json includeFiles "${glob}" matches an empty directory`,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  /**
+   * The other half: the fonts the renderer needs must be inside something
+   * includeFiles actually ships. Shipping them and reading them from two
+   * different places is the failure this pair of tests exists to prevent.
+   */
+  it('ships the directory the results renderer reads its fonts from', () => {
+    const asked = Object.values(config.functions ?? {})
+      .flatMap((f) => (f.includeFiles ? [f.includeFiles] : []))
+      .flat()
+      .map((g) => g.replace(/\/\*\*.*$/, ''));
+    expect(asked, 'assets/fonts must be shipped with the functions').toContain('assets/fonts');
   });
 
   it('leaves no serverless entry point without a matching pattern', () => {

@@ -117,7 +117,7 @@ run('period stats through the bot', () => {
       // TP1 is 10 pips.
       await running('live', { hit: 1, times: [midnight + 3600, null, null] });
 
-      const t = await answer('/stats_daily', { env, now: NOW });
+      const t = (await answer('/stats_daily', { env, now: NOW })).text;
       expect(t).toContain('Trades: 1');
       expect(t).toContain('Pips: +10.0');
       expect(t).toContain('TP: 1');
@@ -126,7 +126,7 @@ run('period stats through the bot', () => {
 
     it('ignores one that has banked nothing', async () => {
       await running('live', { hit: 0, times: [null, null, null] });
-      const t = await answer('/stats_daily', { env, now: NOW });
+      const t = (await answer('/stats_daily', { env, now: NOW })).text;
       expect(t).toContain('Trades: 0');
       expect(t).toContain('Nothing moved in this period.');
     });
@@ -138,23 +138,23 @@ run('period stats through the bot', () => {
     it('splits across days without counting the position twice', async () => {
       await running('live', { hit: 2, times: [midnight - DAY + 3600, midnight + 3600, null] });
 
-      const yesterday = await answer('/stats_daily', { env, now: NOW - DAY * 1000 });
+      const yesterday = (await answer('/stats_daily', { env, now: NOW - DAY * 1000 })).text;
       expect(yesterday).toContain('Trades: 1'); // counted on its first bank
       expect(yesterday).toContain('Pips: +10.0'); // entry -> TP1
 
-      const today = await answer('/stats_daily', { env, now: NOW });
+      const today = (await answer('/stats_daily', { env, now: NOW })).text;
       expect(today).toContain('Trades: 0'); // already counted yesterday
       expect(today).toContain('Pips: +10.0'); // TP1 -> TP2
       expect(today).toContain('From trades counted on an earlier day.');
 
-      const week = await answer('/stats_weekly', { env, now: NOW });
+      const week = (await answer('/stats_weekly', { env, now: NOW })).text;
       expect(week).toContain('Trades: 1'); // one position, not two
       expect(week).toContain('Pips: +20.0'); // and the days add up to it
     });
   });
 
   it('says so when nothing closed today', async () => {
-    const t = await answer('/stats_daily', { env, now: NOW });
+    const t = (await answer('/stats_daily', { env, now: NOW })).text;
     expect(t).toContain('Trades: 0');
     expect(t).toContain('Nothing moved in this period.');
   });
@@ -165,7 +165,7 @@ run('period stats through the bot', () => {
     await trade('c', { result: 'be', pips: 1, exitAt: midnight + 10800 });
     await trade('d', { result: 'tp1', pips: 20, exitAt: midnight + 14400, symbol: 'USD/JPY' });
 
-    const t = await answer('/stats_daily', { env, now: NOW });
+    const t = (await answer('/stats_daily', { env, now: NOW })).text;
     expect(t).toContain('Trades: 4');
     expect(t).toContain('Pips: +39.0'); // 40 - 22 + 1 + 20
     expect(t).toContain('TP: 2');
@@ -178,7 +178,7 @@ run('period stats through the bot', () => {
     await trade('yesterday', { result: 'tp3', pips: 60, exitAt: midnight - 3600 });
     await trade('tomorrow', { result: 'tp3', pips: 60, exitAt: midnight + DAY + 60 });
 
-    const t = await answer('/stats_daily', { env, now: NOW });
+    const t = (await answer('/stats_daily', { env, now: NOW })).text;
     expect(t).toContain('Trades: 1');
     expect(t).toContain('Pips: +20.0');
   });
@@ -188,7 +188,7 @@ run('period stats through the bot', () => {
     await trade('six-days-back', { result: 'tp1', pips: 10, exitAt: midnight - 6 * DAY + 3600 });
     await trade('seven-days-back', { result: 'tp3', pips: 99, exitAt: midnight - 7 * DAY + 3600 });
 
-    const t = await answer('/stats_weekly', { env, now: NOW });
+    const t = (await answer('/stats_weekly', { env, now: NOW })).text;
     expect(t).toContain('WEEKLY STATS');
     expect(t).toContain('Trades: 2');
     expect(t).toContain('Pips: +30.0'); // the 99 is outside the window
@@ -204,7 +204,7 @@ run('period stats through the bot', () => {
       env,
     );
 
-    const t = await answer('/stats_daily', { env, now: NOW });
+    const t = (await answer('/stats_daily', { env, now: NOW })).text;
     expect(t).toContain('Trades: 2');
     expect(t).toContain('Pips: +20.0');
     expect(t).toContain('Expired: 1');
@@ -212,7 +212,7 @@ run('period stats through the bot', () => {
 
   it('still leaves open trades out entirely', async () => {
     await recordSignals([row({ id: 'running', bar_time: midnight })], env);
-    const t = await answer('/stats_daily', { env, now: NOW });
+    const t = (await answer('/stats_daily', { env, now: NOW })).text;
     expect(t).toContain('Trades: 0');
   });
 

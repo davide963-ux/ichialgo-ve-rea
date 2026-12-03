@@ -42,6 +42,16 @@ export { pipSize, pipsOf, toPips } from '../../lib/pips';
  */
 export { buildPeriod, periodLabel, periodRange, localMidnight } from '../../lib/resultsPeriod';
 export type { Period, PeriodResult } from '../../lib/resultsPeriod';
+/**
+ * The results image, shared with the Telegram bot.
+ *
+ * `paintResults` draws against any 2D context, so the server renders the
+ * SAME image the admin page previews rather than a second drawing that
+ * happens to look similar. FontBook is the one thing the two renderers
+ * disagree about — see resultsImage.ts.
+ */
+export { paintResults, SIZES, UI_WEIGHTS, NUM_WEIGHTS, BROWSER_FONTS } from '../../lib/resultsImage';
+export type { FontBook, ImageFormat, ImageSpec } from '../../lib/resultsImage';
 export { PAIRS, getPair } from '../../config/pairs';
 export { ICHIMOKU } from '../../config/ichimokuStrategy';
 export type { EntryType, IchimokuConfig } from '../../config/ichimokuStrategy';

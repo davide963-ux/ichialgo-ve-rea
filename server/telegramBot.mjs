@@ -20,7 +20,7 @@
  */
 import { buildPeriod, periodLabel, periodRange } from './strategy.bundle.mjs';
 import { periodRows } from './db.mjs';
-import { notifyConfig, sendTelegram } from './notify.mjs';
+import { notifyConfig, sendTelegram, sendTelegramPhoto } from './notify.mjs';
 
 /**
  * The clock the stats are reported against.
@@ -48,9 +48,66 @@ const signed = (v, digits = 1) =>
  */
 export function parseCommand(text) {
   if (typeof text !== 'string') return null;
-  const first = text.trim().split(/\s+/)[0] ?? '';
-  const bare = first.split('@')[0]?.toLowerCase() ?? '';
-  return COMMANDS.includes(bare) ? bare : null;
+  const parts = text.trim().split(/\s+/);
+  const bare = (parts[0] ?? '').split('@')[0]?.toLowerCase() ?? '';
+  if (!COMMANDS.includes(bare)) return null;
+
+  /**
+   * An optional day: `/stats_daily 2026-12-01`, matching the admin page's
+   * day chooser so a missed morning can be caught up.
+   *
+   * A malformed date is a REFUSAL, not a silent fall back to today. Someone
+   * who typed a date wants that date, and quietly answering about today
+   * while they read it as the first of December is the kind of wrong that
+   * does not announce itself.
+   */
+  const on = parts[1];
+  if (on === undefined) return { command: bare, on: null };
+
+  /**
+   * Only an argument that is TRYING to be a date is judged as one.
+   *
+   * "/stats_daily please" was always tolerated and still is — complaining
+   * about a date nobody typed would be a regression dressed as strictness.
+   * But "2026-13-45", "01-12-2026" and "2026/12/01" are all attempts, and
+   * answering about today while the reader believes they asked for another
+   * day is the failure worth refusing over.
+   */
+  if (!/^[\d][\d\-/.]*$/.test(on)) return { command: bare, on: null };
+  const at = dayAnchor(on);
+  if (at === null) return { command: bare, on: null, badDate: on };
+  return { command: bare, on, anchor: at };
+}
+
+/**
+ * Midday UTC on a YYYY-MM-DD, or null.
+ *
+ * Midday so no rounding can push the anchor into a neighbouring day, and
+ * UTC because that is the zone every one of these messages is labelled
+ * with. The round trip through Date catches the shapes Date.parse would
+ * accept and roll over — '2026-13-45' is not December's problem.
+ */
+export function dayAnchor(on) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(on).trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const at = Date.UTC(y, mo - 1, d, 12, 0, 0);
+  const back = new Date(at);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
+  return at;
+}
+
+/**
+ * Where the image for a period lives.
+ *
+ * SITE_URL so a preview deployment posts its own images rather than
+ * production's. Square because a chat shows it almost whole on a phone,
+ * where portrait is cropped to a strip.
+ */
+export function imageUrl(period, anchor, env = process.env) {
+  const base = String(env.SITE_URL ?? 'https://www.ichialgo.world').replace(/\/$/, '');
+  const on = new Date(anchor).toISOString().slice(0, 10);
+  return `${base}/api/results?period=${period}&on=${on}&format=square`;
 }
 
 /**
@@ -93,19 +150,33 @@ export function formatStats(period, result, label) {
 }
 
 /**
- * Answer one command. Returns the text to send, or null for "not for us".
+ * Answer one command. Returns `{ text, photo }`, or null for "not for us".
  *
  * `now` is injectable so the window can be tested without waiting for a
- * particular day.
+ * particular day. `anchor` overrides it when a date was typed.
+ *
+ * The photo is a URL, not bytes: Telegram fetches it, so the picture and
+ * the caption are computed from the SAME anchor and cannot disagree about
+ * which day they describe.
  */
-export async function answer(command, { env = process.env, now = Date.now() } = {}) {
+export async function answer(
+  command,
+  { env = process.env, now = Date.now(), anchor = null, deps = {} } = {},
+) {
   if (command !== '/stats_daily' && command !== '/stats_weekly') return null;
   const period = command === '/stats_daily' ? 'day' : 'week';
+  const at = anchor ?? now;
 
-  const { from, to } = periodRange(period, now);
-  const rows = await periodRows(from, to, env);
-  const result = buildPeriod(rows, { period, anchor: now });
-  return formatStats(period, result, periodLabel(period, now));
+  const { from, to } = periodRange(period, at);
+  // Injectable so the Telegram plumbing can be tested without a database;
+  // the real query is exercised against Postgres in telegramStats.test.mjs.
+  const read = deps.periodRows ?? periodRows;
+  const rows = await read(from, to, env);
+  const result = buildPeriod(rows, { period, anchor: at });
+  return {
+    text: formatStats(period, result, periodLabel(period, at)),
+    photo: imageUrl(period, at, env),
+  };
 }
 
 /**
@@ -119,22 +190,55 @@ export async function answer(command, { env = process.env, now = Date.now() } = 
 export async function handleUpdate(update, { env = process.env, now = Date.now(), deps = {} } = {}) {
   const message = update?.message ?? update?.channel_post;
   const chatId = message?.chat?.id;
-  const command = parseCommand(message?.text);
-  if (!command || chatId === undefined) return { handled: false };
+  const parsed = parseCommand(message?.text);
+  if (!parsed || chatId === undefined) return { handled: false };
+  const { command, anchor = null, badDate } = parsed;
 
-  let text;
+  const cfg = deps.config ?? notifyConfig(env);
+
+  // A date that is not a date: say so instead of answering about today.
+  if (badDate !== undefined) {
+    if (!cfg.enabled) return { handled: true, sent: false, reason: 'no notifier configured' };
+    const res = await sendTelegram(
+      `I do not know the date "${badDate}". Use ${command} YYYY-MM-DD, for example ${command} 2026-12-01.`,
+      { ...cfg, chatId },
+      deps,
+    );
+    return { handled: true, sent: res.ok, command, ...(res.ok ? {} : { error: res.error }) };
+  }
+
+  let out;
   try {
-    text = await answer(command, { env, now });
+    out = await answer(command, { env, now, anchor, deps });
   } catch (err) {
     // The command was ours and the database refused. Say so rather than
     // leaving a silence that looks like the bot being down.
-    text = `Could not read the stats: ${err?.message || err}`;
+    out = { text: `Could not read the stats: ${err?.message || err}`, photo: null };
   }
-  if (text === null) return { handled: false };
+  if (out === null) return { handled: false };
 
-  const cfg = deps.config ?? notifyConfig(env);
   if (!cfg.enabled) return { handled: true, sent: false, reason: 'no notifier configured' };
 
-  const res = await sendTelegram(text, { ...cfg, chatId }, deps);
-  return { handled: true, sent: res.ok, command, ...(res.ok ? {} : { error: res.error }) };
+  /**
+   * The picture is the nicer answer and the text is the one that must
+   * arrive. So the photo is tried first with the numbers as its caption,
+   * and ANY failure — a render that broke, a URL Telegram could not fetch,
+   * a timeout — falls back to sending the text on its own.
+   *
+   * Silence is the one outcome a daily post must never have.
+   */
+  if (out.photo) {
+    const shot = await sendTelegramPhoto(out.photo, out.text, { ...cfg, chatId }, deps);
+    if (shot.ok) return { handled: true, sent: true, command, photo: true };
+    console.warn(`telegram photo failed, falling back to text: ${shot.error}`);
+  }
+
+  const res = await sendTelegram(out.text, { ...cfg, chatId }, deps);
+  return {
+    handled: true,
+    sent: res.ok,
+    command,
+    photo: false,
+    ...(res.ok ? {} : { error: res.error }),
+  };
 }

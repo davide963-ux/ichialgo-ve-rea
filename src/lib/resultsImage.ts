@@ -66,8 +66,46 @@ const INK = {
   red: '#f0616d',
 };
 
-const UI = "'Manrope', ui-sans-serif, system-ui, sans-serif";
-const NUM = "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+/**
+ * How a font is named, because the two renderers cannot agree on it.
+ *
+ * In a browser, `ctx.font = "800 30px 'Manrope'"` picks the 800 face out of
+ * the family. @napi-rs/canvas, which draws this same image server-side for
+ * the Telegram post, does NOT: faces registered under one family name
+ * collapse to whichever was registered last, whatever weight is asked for.
+ * Measured, not assumed — Manrope 600/700/800 all came back at the same
+ * width until each was registered under its own name.
+ *
+ * So the server registers one family PER WEIGHT and this interface is how
+ * the drawing code asks for one without knowing which renderer it is in.
+ * It returns the whole font shorthand rather than a family, because the
+ * server's weight lives in the name and must not also appear in front of
+ * it.
+ */
+export interface FontBook {
+  ui(weight: number, px: number): string;
+  num(weight: number, px: number): string;
+}
+
+/** The browser's answer: real families, weight in the shorthand. */
+export const BROWSER_FONTS: FontBook = {
+  ui: (weight, px) => `${weight} ${px}px 'Manrope', ui-sans-serif, system-ui, sans-serif`,
+  num: (weight, px) =>
+    `${weight} ${px}px 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace`,
+};
+
+/**
+ * Every weight the image draws with. The server registers exactly these and
+ * nothing else, so a weight added here without a font file shipped beside it
+ * fails loudly in the parity test rather than silently falling back.
+ *
+ * IBM Plex Mono stops at 700. The headline number used to ask for 800, which
+ * a browser fakes by smearing the 700 face and a server cannot — so the two
+ * renderers could never have matched. It asks for 700 now, which is a real
+ * face and very slightly lighter than what the admin page drew before.
+ */
+export const UI_WEIGHTS = [500, 600, 700, 800] as const;
+export const NUM_WEIGHTS = [700] as const;
 
 const signed = (v: number, digits = 1) =>
   `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`;
@@ -142,13 +180,40 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-/** Draw the whole image. Returns the canvas, ready to show and to download. */
+/**
+ * Draw the whole image. Returns the canvas, ready to show and to download.
+ *
+ * The browser half: it owns the element and the 2D context, and hands both
+ * to `paintResults`, which is the half the server shares. The split is one
+ * line of real work and it is what stops the Telegram image and the admin
+ * preview being two drawings of the same thing.
+ */
 export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 2): HTMLCanvasElement {
   const { w: W, h: H } = SIZES[spec.format];
   canvas.width = W * scale;
   canvas.height = H * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
+  paintResults(ctx, spec, scale);
+  return canvas;
+}
+
+/**
+ * Every mark on the image, against any 2D context.
+ *
+ * Typed against the browser's context because that is the shape it is
+ * written to; @napi-rs/canvas provides a compatible one for the subset used
+ * here, which is plain Canvas 2D throughout — no DOM, no images, no
+ * filters. `fonts` is the one thing the two renderers genuinely disagree
+ * about; see FontBook.
+ */
+export function paintResults(
+  ctx: CanvasRenderingContext2D,
+  spec: ImageSpec,
+  scale = 2,
+  F: FontBook = BROWSER_FONTS,
+): void {
+  const { w: W, h: H } = SIZES[spec.format];
   ctx.scale(scale, scale);
   ctx.textBaseline = 'alphabetic';
 
@@ -169,10 +234,10 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
   let y = pad + 10;
   drawLogo(ctx, pad, y - 34, 56);
   ctx.fillStyle = INK.text;
-  ctx.font = `800 30px ${UI}`;
+  ctx.font = F.ui(800, 30);
   ctx.fillText('ICHIALGO', pad + 72, y + 8);
   ctx.fillStyle = INK.muted;
-  ctx.font = `600 17px ${UI}`;
+  ctx.font = F.ui(600, 17);
   ctx.textAlign = 'right';
   ctx.fillText(spec.kicker, W - pad, y + 6);
   ctx.textAlign = 'left';
@@ -180,22 +245,22 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
   // ── headline ─────────────────────────────────────────────────────────
   y += 118;
   ctx.fillStyle = INK.muted;
-  ctx.font = `600 24px ${UI}`;
+  ctx.font = F.ui(600, 24);
   ctx.fillText(spec.period.toUpperCase(), pad, y);
 
   y += 108;
   ctx.fillStyle = accent;
-  ctx.font = `800 132px ${NUM}`;
+  ctx.font = F.num(700, 132);
   const total = signed(spec.totalPips);
   ctx.fillText(total, pad, y);
   const totalW = ctx.measureText(total).width;
   ctx.fillStyle = INK.muted;
-  ctx.font = `700 36px ${UI}`;
+  ctx.font = F.ui(700, 36);
   ctx.fillText(' PIPS', pad + totalW + 10, y);
 
   y += 46;
   ctx.fillStyle = INK.text;
-  ctx.font = `600 26px ${UI}`;
+  ctx.font = F.ui(600, 26);
   const rate = spec.trades > 0 ? Math.round((spec.wins / spec.trades) * 100) : 0;
   ctx.fillText(
     spec.trades === 0
@@ -272,7 +337,7 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
     }
   } else {
     ctx.fillStyle = INK.muted;
-    ctx.font = `600 26px ${UI}`;
+    ctx.font = F.ui(600, 26);
     ctx.textAlign = 'center';
     ctx.fillText('No closed trades in this period', W / 2, top + chartH / 2);
     ctx.textAlign = 'left';
@@ -308,20 +373,20 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
 
     let ry = top + chartH + 62;
     ctx.fillStyle = INK.muted;
-    ctx.font = `700 18px ${UI}`;
+    ctx.font = F.ui(700, 18);
     ctx.fillText('BY PAIR', pad, ry - 18);
     for (const p of shown) {
       ctx.fillStyle = INK.text;
-      ctx.font = `700 27px ${UI}`;
+      ctx.font = F.ui(700, 27);
       ctx.fillText(p.symbol, pad, ry + 20);
 
       ctx.fillStyle = INK.muted;
-      ctx.font = `500 21px ${UI}`;
+      ctx.font = F.ui(500, 21);
       ctx.fillText(`${p.wins}/${p.trades}`, pad + 190, ry + 20);
 
       ctx.textAlign = 'right';
       ctx.fillStyle = p.pips >= 0 ? INK.mint : INK.red;
-      ctx.font = `700 28px ${NUM}`;
+      ctx.font = F.num(700, 28);
       ctx.fillText(signed(p.pips), W - pad, ry + 20);
       ctx.textAlign = 'left';
 
@@ -337,12 +402,10 @@ export function drawResults(canvas: HTMLCanvasElement, spec: ImageSpec, scale = 
 
   // ── footer ───────────────────────────────────────────────────────────
   ctx.fillStyle = INK.muted;
-  ctx.font = `600 22px ${UI}`;
+  ctx.font = F.ui(600, 22);
   ctx.fillText('ichialgo.world', pad, H - pad + 6);
   ctx.textAlign = 'right';
-  ctx.font = `500 19px ${UI}`;
+  ctx.font = F.ui(500, 19);
   ctx.fillText('Not financial advice', W - pad, H - pad + 6);
   ctx.textAlign = 'left';
-
-  return canvas;
 }

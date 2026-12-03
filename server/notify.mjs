@@ -370,6 +370,50 @@ export async function sendTelegram(text, cfg, deps = {}) {
  * respectively. A run log that cannot tell them apart is the silent-failure
  * trap again, one level down.
  */
+/**
+ * Send a photo by URL, with the text as its caption.
+ *
+ * Telegram fetches the URL itself, so nothing is uploaded from here — which
+ * is the point: rendering happens in a request that is allowed to be slow
+ * instead of inside a webhook that is not.
+ *
+ * A caption is capped at 1024 characters by Telegram and the stats text is
+ * far under, but it is truncated rather than trusted: a send refused for a
+ * long caption would lose the numbers entirely, and the numbers matter more
+ * than the last line of a message.
+ */
+export async function sendTelegramPhoto(photoUrl, caption, cfg, deps = {}) {
+  const doFetch = deps.fetch ?? globalThis.fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? SEND_TIMEOUT_MS);
+  try {
+    const res = await doFetch(`https://api.telegram.org/bot${cfg.botToken}/sendPhoto`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: cfg.chatId,
+        photo: photoUrl,
+        caption: String(caption ?? '').slice(0, 1024),
+      }),
+      signal: controller.signal,
+    });
+    if (res.ok) return { ok: true };
+    let description = '';
+    try {
+      const body = await res.json();
+      description = body?.description ? `: ${body.description}` : '';
+    } catch {
+      /* not JSON — the status will have to do */
+    }
+    return { ok: false, error: `HTTP ${res.status}${description}` };
+  } catch (err) {
+    const why = err?.name === 'AbortError' ? `timed out after ${deps.timeoutMs ?? SEND_TIMEOUT_MS}ms` : (err?.message ?? String(err));
+    return { ok: false, error: why };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function notify(messages, env = process.env, deps = {}) {
   const cfg = deps.config ?? notifyConfig(env);
   if (!cfg.enabled) return { enabled: false, sent: 0, failed: 0 };

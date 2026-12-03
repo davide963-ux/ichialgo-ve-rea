@@ -7,21 +7,22 @@
  * because a reader will trust it.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { COMMANDS, formatStats, handleUpdate, parseCommand } from './telegramBot.mjs';
+import { periodLabel } from './strategy.bundle.mjs';
+import { COMMANDS, dayAnchor, formatStats, handleUpdate, imageUrl, parseCommand } from './telegramBot.mjs';
 
 describe('parseCommand', () => {
   it('takes the two commands, bare', () => {
-    expect(parseCommand('/stats_daily')).toBe('/stats_daily');
-    expect(parseCommand('/stats_weekly')).toBe('/stats_weekly');
+    expect(parseCommand('/stats_daily')?.command).toBe('/stats_daily');
+    expect(parseCommand('/stats_weekly')?.command).toBe('/stats_weekly');
   });
 
   it('takes them addressed to the bot, which is how a group delivers them', () => {
-    expect(parseCommand('/stats_daily@ichialgo_bot')).toBe('/stats_daily');
-    expect(parseCommand('/stats_weekly@Ichialgo_Bot')).toBe('/stats_weekly');
+    expect(parseCommand('/stats_daily@ichialgo_bot')?.command).toBe('/stats_daily');
+    expect(parseCommand('/stats_weekly@Ichialgo_Bot')?.command).toBe('/stats_weekly');
   });
 
   it('tolerates leading space and trailing arguments', () => {
-    expect(parseCommand('  /stats_daily   please')).toBe('/stats_daily');
+    expect(parseCommand('  /stats_daily   please')?.command).toBe('/stats_daily');
   });
 
   it('ignores a command that is not at the start', () => {
@@ -36,7 +37,7 @@ describe('parseCommand', () => {
   });
 
   it('exports exactly the commands it parses', () => {
-    for (const c of COMMANDS) expect(parseCommand(c)).toBe(c);
+    for (const c of COMMANDS) expect(parseCommand(c)?.command).toBe(c);
   });
 });
 
@@ -145,5 +146,153 @@ describe('handleUpdate', () => {
     const out = await handleUpdate({ message: { chat: { id: 1 }, text: '/stats_daily' } }, { env: {}, deps: { fetch } });
     expect(out).toMatchObject({ handled: true, sent: false });
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The optional day: `/stats_daily 2026-12-01`, matching the admin page's
+ * day chooser so a missed morning can be caught up.
+ */
+describe('parseCommand with a date', () => {
+  it('carries a real date through as an anchor', () => {
+    const p = parseCommand('/stats_daily 2026-12-01');
+    expect(p.command).toBe('/stats_daily');
+    expect(p.on).toBe('2026-12-01');
+    // Midday UTC, so no rounding can land it in a neighbouring day.
+    expect(new Date(p.anchor).toISOString()).toBe('2026-12-01T12:00:00.000Z');
+  });
+
+  it('works with the bot name attached, as a group delivers it', () => {
+    expect(parseCommand('/stats_weekly@ichialgo_bot 2026-11-30').on).toBe('2026-11-30');
+  });
+
+  /**
+   * A date that is not a date is REFUSED. Quietly answering about today
+   * while the reader believes they asked for another day is the kind of
+   * wrong that does not announce itself.
+   */
+  it('refuses an attempted date it cannot read, rather than assuming today', () => {
+    for (const bad of ['2026-13-45', '2026-02-30', '01-12-2026', '2026/12/01', '20261201']) {
+      const p = parseCommand(`/stats_daily ${bad}`);
+      expect(p.badDate, bad).toBe(bad);
+      expect(p.anchor, bad).toBeUndefined();
+    }
+  });
+
+  it('still tolerates trailing words that are not trying to be a date', () => {
+    // This worked before the date argument existed and must keep working.
+    for (const t of ['/stats_daily please', '/stats_daily now', '/stats_weekly thanks']) {
+      const p = parseCommand(t);
+      expect(p.badDate, t).toBeUndefined();
+      expect(p.on, t).toBeNull();
+    }
+  });
+});
+
+describe('imageUrl', () => {
+  it('names the day the caption is about, in square format', () => {
+    const at = Date.UTC(2026, 11, 1, 12, 0, 0);
+    expect(imageUrl('day', at, {})).toBe(
+      'https://www.ichialgo.world/api/results?period=day&on=2026-12-01&format=square',
+    );
+  });
+
+  /** So a preview deployment posts its own images, not production's. */
+  it('follows SITE_URL, without doubling the slash', () => {
+    const at = Date.UTC(2026, 11, 1, 12, 0, 0);
+    expect(imageUrl('week', at, { SITE_URL: 'https://preview.example.com/' })).toBe(
+      'https://preview.example.com/api/results?period=week&on=2026-12-01&format=square',
+    );
+  });
+});
+
+/**
+ * Posting the image.
+ *
+ * These stub the database read inside `answer` by stubbing fetch only —
+ * the DB call is exercised against a real Postgres in telegramStats.test.mjs.
+ * What matters here is which Telegram endpoint gets called, with what, and
+ * above all what happens when the photo does not go.
+ */
+describe('handleUpdate posting the results image', () => {
+  const cfg = { enabled: true, botToken: 't', chatId: '-100123' };
+  const update = (text) => ({ message: { chat: { id: 55 }, text } });
+  /** No trades: the plumbing is what is under test, not the arithmetic. */
+  const noRows = async () => [];
+
+  /** Captures the calls, letting the photo succeed or fail on demand. */
+  const telegram = ({ photoOk = true } = {}) => {
+    const calls = [];
+    const fetch = vi.fn(async (url, init) => {
+      const body = JSON.parse(init.body);
+      const kind = String(url).includes('/sendPhoto') ? 'photo' : 'text';
+      calls.push({ kind, body });
+      return kind === 'photo' && !photoOk
+        ? { ok: false, status: 400, json: async () => ({ description: 'wrong file identifier' }) }
+        : { ok: true };
+    });
+    return { calls, fetch };
+  };
+
+  it('sends a photo with the numbers as its caption', async () => {
+    const { calls, fetch } = telegram();
+    const out = await handleUpdate(update('/stats_daily'), { env: {}, deps: { fetch, config: cfg, periodRows: noRows } });
+
+    expect(out).toMatchObject({ handled: true, sent: true, photo: true });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].kind).toBe('photo');
+    expect(calls[0].body.photo).toContain('/api/results?period=day');
+    expect(calls[0].body.photo).toContain('format=square');
+    // The numbers ride along, so they stay selectable text in the chat.
+    expect(calls[0].body.caption).toContain('DAILY STATS');
+    expect(calls[0].body.chat_id).toBe(55);
+  });
+
+  it('asks for the week when asked for the week', async () => {
+    const { calls, fetch } = telegram();
+    await handleUpdate(update('/stats_weekly'), { env: {}, deps: { fetch, config: cfg, periodRows: noRows } });
+    expect(calls[0].body.photo).toContain('period=week');
+    expect(calls[0].body.caption).toContain('WEEKLY STATS');
+  });
+
+  /**
+   * THE ONE THAT MATTERS.
+   *
+   * The picture is the nicer answer; the numbers are the one that must
+   * arrive. A render that broke, a URL Telegram could not fetch, a
+   * timeout — none of them may turn a daily post into silence.
+   */
+  it('falls back to the text when the photo will not send', async () => {
+    const { calls, fetch } = telegram({ photoOk: false });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const out = await handleUpdate(update('/stats_daily'), { env: {}, deps: { fetch, config: cfg, periodRows: noRows } });
+    warn.mockRestore();
+
+    expect(out).toMatchObject({ handled: true, sent: true, photo: false });
+    expect(calls.map((c) => c.kind)).toEqual(['photo', 'text']);
+    expect(calls[1].body.text).toContain('DAILY STATS');
+  });
+
+  it('points the image at the day that was asked for', async () => {
+    const { calls, fetch } = telegram();
+    await handleUpdate(update('/stats_daily 2026-12-01'), { env: {}, deps: { fetch, config: cfg, periodRows: noRows } });
+    expect(calls[0].body.photo).toContain('on=2026-12-01');
+    /**
+     * The caption must describe the SAME day as the picture, or the two
+     * halves of one message disagree. Compared against the shared label
+     * rather than a hardcoded string: the format is locale-dependent, and
+     * what is being asserted is that the anchor reached both.
+     */
+    expect(calls[0].body.caption).toContain(periodLabel('day', Date.UTC(2026, 11, 1, 12, 0, 0)));
+  });
+
+  it('says it cannot read a date rather than answering about today', async () => {
+    const { calls, fetch } = telegram();
+    const out = await handleUpdate(update('/stats_daily 2026-13-45'), { env: {}, deps: { fetch, config: cfg } });
+    expect(out.handled).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].kind).toBe('text');
+    expect(calls[0].body.text).toContain('2026-13-45');
+    expect(calls[0].body.text).not.toContain('DAILY STATS');
   });
 });
