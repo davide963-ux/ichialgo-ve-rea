@@ -56,6 +56,7 @@ input int     InpDeviation     = 20;          // Max price deviation, points
 input long    InpMagic         = 20261203;    // Magic number - must be unique to this EA
 input string  InpSymbolSuffix  = "";          // Broker suffix, e.g. ".a" - blank = auto-detect
 input bool    InpAllowTrading  = false;       // Master switch. Leave off until the log looks right.
+input bool    InpForgetSignals = false;      // ONE-SHOT: forget which signals were acted on, then set back to false
 
 //--- state ----------------------------------------------------------------
 CTrade  trade;
@@ -109,6 +110,66 @@ struct Signal
    bool              be;        // the server has recorded the break-even move
   };
 
+/**
+ * Prototypes.
+ *
+ * MQL5 compiles the whole file, so these are not strictly required - but
+ * this file cannot be compiled where it is written, and a forward
+ * declaration costs nothing against the chance that one of these call
+ * sites, several hundred lines above the definition, is rejected.
+ */
+void   Poll();
+ulong  FindPosition(const string sym, const string tag);
+string ScaleKey(const string tag, const string sym);
+
+/**
+ * Forget which signals have been acted on.
+ *
+ * WHY THIS EXISTS AT ALL
+ * An earlier version wrote a signal off when it was skipped for slippage,
+ * so a trade whose price came back to the entry was never taken. Fixing
+ * that is not enough on a terminal that already holds those markers: they
+ * are indistinguishable from "this position opened and finished", so the
+ * EA cannot clear them on its own without risking a re-entry.
+ *
+ * WHAT IT WILL NOT TOUCH
+ * A marker whose position is STILL OPEN. Clearing one of those would lose
+ * the scale-out count and close a third of the position twice. Those are
+ * kept and named in the log, so nothing disappears silently.
+ *
+ * THE ONE RISK, STATED
+ * A trade the broker stopped out in the last few minutes is still listed
+ * by the server, and forgetting it means it can be entered again. Run this
+ * with Algo Trading OFF and nothing freshly closed, which is exactly what
+ * doing it by hand required - this only saves the hunting.
+ */
+void ForgetSignals()
+  {
+   int removed = 0, kept = 0;
+   for(int i = GlobalVariablesTotal() - 1; i >= 0; i--)
+     {
+      string name = GlobalVariableName(i);
+      if(StringFind(name, "IA_") != 0)
+         continue;
+      int bar = StringFind(name, "_IA|");
+      if(bar < 0)
+         continue;
+      string sym = StringSubstr(name, 3, bar - 3);
+      string tag = StringSubstr(name, bar + 1);
+      if(FindPosition(sym, tag) != 0)
+        {
+         PrintFormat("Ichialgo: keeping %s - its position is still open.", name);
+         kept++;
+         continue;
+        }
+      GlobalVariableDel(name);
+      removed++;
+     }
+   PrintFormat("Ichialgo: forgot %d signal marker(s), kept %d with open positions.", removed, kept);
+   Print("Ichialgo: set ForgetSignals back to false now, or it runs again on every reload.");
+   Alert("Ichialgo: signal memory cleared. Set ForgetSignals back to false.");
+  }
+
 //+------------------------------------------------------------------+
 //| OnInit                                                           |
 //+------------------------------------------------------------------+
@@ -147,6 +208,9 @@ int OnInit()
       EventSetTimer(30);
       return(INIT_SUCCEEDED);
      }
+
+   if(InpForgetSignals)
+      ForgetSignals();
 
    int period = (InpPollSeconds < 10 ? 10 : InpPollSeconds);
    EventSetTimer(period);
