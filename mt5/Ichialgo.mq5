@@ -1,12 +1,12 @@
 //+------------------------------------------------------------------+
-//|  Ichialgo.mq5 — mirrors the ichialgo.world signal feed into MT5.  |
+//|  Ichialgo.mq5 - mirrors the ichialgo.world signal feed into MT5.  |
 //+------------------------------------------------------------------+
 //
 //  WHAT THIS IS, AND WHAT IT IS NOT
-//  ───────────────────────────────
+//  -------------------------------
 //  It is a MIRROR. It does not compute Ichimoku, it does not decide what a
 //  signal is, and it does not apply the one-trade-per-pair rule or the
-//  hour-long cooldown after a stop — all of that happens on the server, and
+//  hour-long cooldown after a stop - all of that happens on the server, and
 //  a signal that breaks those rules never reaches this file. Duplicating
 //  any of it here would create a second place for the rules to live and a
 //  guaranteed way for the account and the published statistics to disagree.
@@ -15,22 +15,22 @@
 //  PollSeconds and makes the terminal look like what it says.
 //
 //  BEFORE IT WILL DO ANYTHING
-//  ──────────────────────────
-//  Tools → Options → Expert Advisors → tick "Allow WebRequest for listed
+//  --------------------------
+//  Tools -> Options -> Expert Advisors -> tick "Allow WebRequest for listed
 //  URL" and add:   https://www.ichialgo.world
 //  Without that every request fails with error 4014 and the EA refuses to
 //  trade rather than running blind. It says so once, loudly, in the log.
 //
 //  WHY OnTimer AND NOT OnTick
-//  ──────────────────────────
+//  --------------------------
 //  WebRequest is synchronous. Called from OnTick it would block the
 //  terminal's thread on every incoming quote. It also does not work in the
 //  Strategy Tester at all, so this EA can only be tested forward on a demo
-//  account — which is the honest way to test something whose input is a
+//  account - which is the honest way to test something whose input is a
 //  live web service anyway.
 //
 //  POSITION MODEL
-//  ──────────────
+//  --------------
 //  ONE position per signal, with the stop AND a take-profit at the final
 //  target sitting on the broker, and the first two targets taken off by
 //  this EA as partial closes. That is a deliberate split: if the terminal,
@@ -53,8 +53,8 @@ input double  InpRiskPercent   = 1.0;         // Risk per trade, % of balance
 input double  InpMaxSlipPips   = 3.0;         // Skip if price has moved this far past the published entry
 input int     InpPollSeconds   = 30;          // Seconds between polls
 input int     InpDeviation     = 20;          // Max price deviation, points
-input long    InpMagic         = 20261203;    // Magic number — must be unique to this EA
-input string  InpSymbolSuffix  = "";          // Broker suffix, e.g. ".a" — blank = auto-detect
+input long    InpMagic         = 20261203;    // Magic number - must be unique to this EA
+input string  InpSymbolSuffix  = "";          // Broker suffix, e.g. ".a" - blank = auto-detect
 input bool    InpAllowTrading  = false;       // Master switch. Leave off until the log looks right.
 
 //--- state ----------------------------------------------------------------
@@ -69,7 +69,7 @@ struct Signal
   {
    string            id;
    string            pair;      // six letters, no slash, no broker suffix
-   long              bar;       // the signal bar's open time — our identity key
+   long              bar;       // the signal bar's open time - our identity key
    bool              isBuy;
    double            entry;
    double            sl;
@@ -106,7 +106,7 @@ int OnInit()
    PrintFormat("Ichialgo: started. Polling every %ds. Trading is %s.",
                period, InpAllowTrading ? "ON" : "OFF (dry run)");
    if(!InpAllowTrading)
-      Print("Ichialgo: dry run — it will log what it WOULD do and place nothing.");
+      Print("Ichialgo: dry run - it will log what it WOULD do and place nothing.");
 
    // Act at once rather than making the first poll wait a full period.
    Poll();
@@ -136,7 +136,7 @@ void Poll()
        * NOTHING IS CLOSED ON A FAILED POLL.
        *
        * The rule further down is "a position whose signal has vanished from
-       * the feed gets closed" — and an HTTP error produces exactly the same
+       * the feed gets closed" - and an HTTP error produces exactly the same
        * shape as a feed with nothing in it. Acting on a failure would close
        * every open position the moment the website hiccups. So a failure
        * returns here, before any reconciliation, every time.
@@ -209,7 +209,7 @@ bool Fetch(string &out)
 //|                                                                  |
 //| MQL5 has no JSON parser and pulling a general one in for a shape |
 //| this project controls would be more code to be wrong. These read |
-//| only what /api/ea emits — which is why that endpoint is versioned|
+//| only what /api/ea emits - which is why that endpoint is versioned|
 //| and why `v` is checked before any of this is trusted.            |
 //+------------------------------------------------------------------+
 
@@ -317,7 +317,7 @@ bool ParseFeed(const string body, Signal &out[])
    double version = 0;
    if(!JsonNum(body, "v", 0, StringLen(body), version))
      {
-      Print("Ichialgo: feed has no version field — refusing to read it.");
+      Print("Ichialgo: feed has no version field - refusing to read it.");
       return(false);
      }
    if((int)version != 1)
@@ -432,7 +432,7 @@ bool ResolveSymbol(const string pair, string &out)
       return(SymbolSelect(out, true));
      }
 
-   // Exact first — the common case, and it avoids matching EURUSD.fx when
+   // Exact first - the common case, and it avoids matching EURUSD.fx when
    // plain EURUSD is right there.
    if(SymbolSelect(pair, true))
      {
@@ -445,7 +445,7 @@ bool ResolveSymbol(const string pair, string &out)
      {
       string name = SymbolName(i, false);
       // Keep only the letters, so EURUSD.a, EURUSDm and EURUSD-ECN all
-      // reduce to EURUSD — and a suffix that contains letters (".fx") does
+      // reduce to EURUSD - and a suffix that contains letters (".fx") does
       // not, which is why the exact match above is tried first.
       string letters = "";
       for(int k = 0; k < StringLen(name); k++)
@@ -518,7 +518,7 @@ double LotsFor(const string sym, const double entry, const double sl)
 //| Our positions are tagged by magic number AND by comment.         |
 //|                                                                  |
 //| "IA|<bar>" is 13 characters, fits the comment field, and is      |
-//| unique per pair per signal bar — the pair is implied by the      |
+//| unique per pair per signal bar - the pair is implied by the      |
 //| position itself. No state file to lose, so a terminal restart    |
 //| re-adopts its own positions instead of orphaning them.           |
 //+------------------------------------------------------------------+
@@ -566,7 +566,7 @@ void Reconcile(const Signal &s)
    string sym = "";
    if(!ResolveSymbol(s.pair, sym))
      {
-      PrintFormat("Ichialgo: no symbol on this account matches %s — skipping.", s.pair);
+      PrintFormat("Ichialgo: no symbol on this account matches %s - skipping.", s.pair);
       return;
      }
 
@@ -579,7 +579,7 @@ void Reconcile(const Signal &s)
        * THE MARKER'S EXISTENCE, NOT ITS VALUE.
        *
        * A trade stopped out by the broker is gone from the terminal while
-       * the server still lists it — the scan that resolves it runs every
+       * the server still lists it - the scan that resolves it runs every
        * five minutes. Testing the marker's VALUE here (> 0, meaning
        * something was scaled) would read a freshly stopped-out trade as
        * never opened and enter it again, at a worse price, seconds after
@@ -618,7 +618,7 @@ void TryOpen(const Signal &s, const string sym, const string tag)
     * A signal is priced at a bar's close, detected about a minute later and
     * polled up to PollSeconds after that, so price has usually moved. Taken
     * at market regardless, a signal that has already run eight pips arrives
-    * with a worse reward and a nearer stop than the one published — and the
+    * with a worse reward and a nearer stop than the one published - and the
     * account then quietly stops matching the website's figures.
     *
     * Movement in EITHER direction counts against the limit. Entering late
@@ -630,7 +630,7 @@ void TryOpen(const Signal &s, const string sym, const string tag)
    double movedPips = MathAbs(now - s.entry) / pip;
    if(movedPips > InpMaxSlipPips)
      {
-      PrintFormat("Ichialgo: %s %s skipped — price is %.1f pips from the %.5f entry (limit %.1f).",
+      PrintFormat("Ichialgo: %s %s skipped - price is %.1f pips from the %.5f entry (limit %.1f).",
                   sym, s.isBuy ? "BUY" : "SELL", movedPips, s.entry, InpMaxSlipPips);
       // Marked as dealt with, or every poll for the next several hours
       // prints this same line about the same signal.
@@ -641,7 +641,7 @@ void TryOpen(const Signal &s, const string sym, const string tag)
    double lots = LotsFor(sym, s.entry, s.sl);
    if(lots <= 0)
      {
-      PrintFormat("Ichialgo: %s skipped — %.1f%% of balance cannot cover a %.1f pip stop at this broker's minimum lot.",
+      PrintFormat("Ichialgo: %s skipped - %.1f%% of balance cannot cover a %.1f pip stop at this broker's minimum lot.",
                   sym, InpRiskPercent, MathAbs(s.entry - s.sl) / pip);
       GlobalVariableSet(ScaleKey(tag, sym), 3);
       return;
@@ -652,7 +652,7 @@ void TryOpen(const Signal &s, const string sym, const string tag)
     *
     * With a 0.01 minimum and a 0.01 step, closing thirds needs at least
     * 0.03. Below that the partials would silently fail, so the trade runs
-    * whole to TP3 instead — stated in the log rather than discovered.
+    * whole to TP3 instead - stated in the log rather than discovered.
     */
    double step = SymbolInfoDouble(sym, SYMBOL_VOLUME_STEP);
    double min  = SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN);
@@ -675,7 +675,7 @@ void TryOpen(const Signal &s, const string sym, const string tag)
 
    if(!ok)
      {
-      PrintFormat("Ichialgo: %s open failed — %d %s", sym, trade.ResultRetcode(), trade.ResultRetcodeDescription());
+      PrintFormat("Ichialgo: %s open failed - %d %s", sym, trade.ResultRetcode(), trade.ResultRetcodeDescription());
       return;
      }
 
@@ -697,7 +697,7 @@ void Manage(const Signal &s, const string sym, const string tag, const ulong tic
    string key = ScaleKey(tag, sym);
    int scaled = ScaledSoFar(key);
 
-   // ── the break-even move ───────────────────────────────────────────────
+   // -- the break-even move -----------------------------------------------
    // Mirrored, not derived. The server decides when the stop moves; this
    // only makes the broker agree with it.
    if(s.be)
@@ -711,12 +711,12 @@ void Manage(const Signal &s, const string sym, const string tag, const ulong tic
          else if(trade.PositionModify(ticket, s.beStop, PositionGetDouble(POSITION_TP)))
             PrintFormat("Ichialgo: %s stop moved to break-even at %.5f", sym, s.beStop);
          else
-            PrintFormat("Ichialgo: %s stop move failed — %d %s", sym,
+            PrintFormat("Ichialgo: %s stop move failed - %d %s", sym,
                         trade.ResultRetcode(), trade.ResultRetcodeDescription());
         }
      }
 
-   // ── the partials ──────────────────────────────────────────────────────
+   // -- the partials ------------------------------------------------------
    // scaled == 3 means this trade is not being scaled at all: it was too
    // small, or it was adopted after a restart with its history unknown.
    if(scaled >= 3 || s.hit <= scaled)
@@ -727,7 +727,7 @@ void Manage(const Signal &s, const string sym, const string tag, const ulong tic
     * what is left rather than from a remembered starting size: with `n`
     * thirds still in the market, one of them is 1/n of the current volume.
     * n = 3 - scaled, so the fractions come out 1/3, then 1/2, then the
-    * remainder — and nothing has to be stored but the count.
+    * remainder - and nothing has to be stored but the count.
     */
    while(scaled < s.hit && scaled < 2)
      {
@@ -757,14 +757,14 @@ void Manage(const Signal &s, const string sym, const string tag, const ulong tic
 
       if(!trade.PositionClosePartial(ticket, slice))
         {
-         PrintFormat("Ichialgo: %s partial close failed — %d %s", sym,
+         PrintFormat("Ichialgo: %s partial close failed - %d %s", sym,
                      trade.ResultRetcode(), trade.ResultRetcodeDescription());
          return;   // try again next poll rather than losing count
         }
 
       scaled++;
       GlobalVariableSet(key, scaled);
-      PrintFormat("Ichialgo: %s TP%d — closed %.2f, %d third%s still running.",
+      PrintFormat("Ichialgo: %s TP%d - closed %.2f, %d third%s still running.",
                   sym, scaled, slice, 3 - scaled, (3 - scaled) == 1 ? "" : "s");
      }
   }
@@ -809,13 +809,13 @@ void CloseVanished(const Signal &sigs[])
 
       if(!InpAllowTrading)
         {
-         PrintFormat("Ichialgo DRY RUN: would close %s (%s) — the server no longer lists it.", sym, comment);
+         PrintFormat("Ichialgo DRY RUN: would close %s (%s) - the server no longer lists it.", sym, comment);
          continue;
         }
       if(trade.PositionClose(ticket))
-         PrintFormat("Ichialgo: %s closed — the server resolved it.", sym);
+         PrintFormat("Ichialgo: %s closed - the server resolved it.", sym);
       else
-         PrintFormat("Ichialgo: %s close failed — %d %s", sym,
+         PrintFormat("Ichialgo: %s close failed - %d %s", sym,
                      trade.ResultRetcode(), trade.ResultRetcodeDescription());
      }
 
@@ -823,8 +823,8 @@ void CloseVanished(const Signal &sigs[])
   }
 
 // Scale markers for positions that no longer exist. Without this they
-// accumulate in the terminal for ever, and a reused signal bar — which
-// cannot happen, but costs nothing to be safe about — would read a stale
+// accumulate in the terminal for ever, and a reused signal bar - which
+// cannot happen, but costs nothing to be safe about - would read a stale
 // count.
 void CleanMarkers()
   {
