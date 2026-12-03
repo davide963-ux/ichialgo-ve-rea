@@ -37,6 +37,7 @@ import {
   signalStats,
   advanceTrade,
   armBreakEven,
+  scrubErrors,
   countSignalsSince,
   lastRun,
   startRun,
@@ -1019,5 +1020,60 @@ run('wiping the stored signals', () => {
     const again = await migrate(chain(true), env);
     expect(again, 'the wipe must not re-apply').toEqual([]);
     expect((await recentSignals({}, env)).map((r) => r.id)).toEqual(['after-the-wipe']);
+  });
+});
+
+/**
+ * Scan errors reach a public page, so they are scrubbed and shortened on
+ * the way out. The point is a reason a person can act on, without a key
+ * ever riding along with it.
+ */
+describe('scrubErrors', () => {
+  it('collapses one dead provider repeated across every pair', () => {
+    const out = scrubErrors([
+      'EUR/USD: Yahoo 429 for EUR/USD',
+      'GBP/USD: Yahoo 429 for GBP/USD',
+      'USD/JPY: Yahoo 429 for USD/JPY',
+      'AUD/USD: Yahoo 429 for AUD/USD',
+    ]);
+    // Six pairs failing on one provider is one fact, not six.
+    expect(out).toHaveLength(1);
+    expect(out[0]).toContain('Yahoo 429');
+  });
+
+  it('keeps genuinely different reasons', () => {
+    const out = scrubErrors(['EUR/USD: Yahoo 429', 'GBP/USD: Twelve Data 401']);
+    expect(out).toHaveLength(2);
+  });
+
+  it('caps the list, because a page is not a log', () => {
+    expect(scrubErrors(['a: 1', 'b: 2', 'c: 3', 'd: 4', 'e: 5'])).toHaveLength(3);
+  });
+
+  /**
+   * Nothing puts a key in a message today. This is for the day something
+   * wraps a request URL — finding an API key on the public dashboard is
+   * not an acceptable way to discover that.
+   */
+  it('never lets a credential through', () => {
+    for (const [raw, must] of [
+      ['EUR/USD: failed https://api.td.com/x?apikey=abc123secret&interval=30min', 'apikey=***'],
+      ['GBP/USD: bad token=supersecretvalue here', 'token=***'],
+      ['USD/JPY: api_key=zzz', 'api_key=***'],
+    ]) {
+      const [got] = scrubErrors([raw]);
+      expect(got, raw).toContain(must);
+      expect(got, raw).not.toMatch(/abc123secret|supersecretvalue|zzz/);
+    }
+  });
+
+  it('truncates something enormous rather than pasting it onto the page', () => {
+    expect(scrubErrors([`EUR/USD: ${'x'.repeat(5000)}`])[0].length).toBeLessThanOrEqual(200);
+  });
+
+  it('is an empty list, not a crash, for anything unexpected', () => {
+    for (const bad of [null, undefined, 'nope', 42, {}]) {
+      expect(scrubErrors(bad), String(bad)).toEqual([]);
+    }
   });
 });

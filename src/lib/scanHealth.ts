@@ -33,6 +33,8 @@ export interface LastScan {
   /** 'oidc' = the scheduled workflow, 'token' = external cron or curl. */
   source: string | null;
   errorCount: number;
+  /** Why it failed, deduplicated and capped by the server. */
+  errors?: readonly string[];
 }
 
 export type ScanVerdict =
@@ -161,9 +163,15 @@ export function scanHealth(
       verdict: 'failing',
       ageSeconds,
       warn: true,
+      /**
+       * The REASON, where there is one. "failed (6 errors)" is a number
+       * nobody can act on; "Yahoo 429" says which provider to go and look
+       * at. The count stays, because six pairs failing is not the same
+       * event as one.
+       */
       message: `The last scan ran ${ago} and failed${
         lastScan.errorCount > 0 ? ` (${lastScan.errorCount} error${lastScan.errorCount === 1 ? '' : 's'})` : ''
-      }.`,
+      }.${lastScan.errors?.length ? ` ${lastScan.errors.join(' · ')}` : ''}`,
     };
   }
 

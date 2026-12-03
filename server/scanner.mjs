@@ -168,10 +168,20 @@ async function fetchFromYahoo(symbol, timeframe, base, signal) {
 /**
  * Candles from Twelve Data, trying each pooled key in turn.
  *
- * Failover is deliberately simple compared with the proxy's credit meter: a
- * scan asks for at most one series per pair, a few times an hour, so the
- * budget is never the binding constraint. What matters is that one exhausted
- * or revoked key does not take the whole scan down, hence the loop.
+ * Failover is deliberately simple compared with the proxy's credit meter:
+ * one exhausted or revoked key must not take the whole scan down, hence the
+ * loop over every key.
+ *
+ * THE BUDGET IS NOW THE BINDING CONSTRAINT, WHICH IT DID NOT USE TO BE.
+ * This said "a few times an hour, so the budget is never the binding
+ * constraint" and that was true when the cron ran every fifteen minutes.
+ * At five minutes it is twelve scans an hour across six pairs -- about
+ * 1,700 Twelve Data calls a day against a 4,800 free-tier ceiling -- and
+ * that is before the website's own quote polling, which shares the keys.
+ * With Yahoo rate-limiting this host's whole IP range, every one of those
+ * calls lands here, and scans start failing when no key is free at that
+ * instant. The failover below is what makes those failures intermittent
+ * rather than total, which is also what makes them easy to miss.
  *
  * Twelve Data reports failures inside the body with HTTP 200, so
  * `parseTdSeries` throws on those too — a 429 on key #1 must move to key #2,

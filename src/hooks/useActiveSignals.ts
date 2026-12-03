@@ -119,6 +119,7 @@ export const toLastScan = (r: Record<string, unknown>): LastScan => {
     resolved: num(r.resolved),
     source: r.source === null || r.source === undefined ? null : String(r.source),
     errorCount: num(r.errorCount),
+    errors: Array.isArray(r.errors) ? r.errors.map((e: unknown) => String(e)) : [],
   };
 };
 

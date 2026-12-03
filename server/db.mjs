@@ -743,7 +743,7 @@ export async function lastRun(env = process.env) {
   const q = sql(env);
   const [row] = await q`
     select id, started_at, finished_at, ok, scanned, recorded, resolved, source,
-           array_length(errors, 1) as error_count
+           array_length(errors, 1) as error_count, errors
     from scanner_runs
     order by started_at desc
     limit 1`;
@@ -760,7 +760,55 @@ export async function lastRun(env = process.env) {
     resolved: Number(row.resolved ?? 0),
     source: row.source === null || row.source === undefined ? null : String(row.source),
     errorCount: Number(row.error_count ?? 0),
+    /**
+     * WHY the scan failed, not just how many times.
+     *
+     * The page could say "failed (6 errors)" and nothing else, which is a
+     * number you cannot act on: it took reading the database to find that
+     * every one of them was the same thing, a provider refusing with 429.
+     * A failure you can count but not read is a failure you cannot fix.
+     */
+    errors: scrubErrors(row.errors),
   };
+}
+
+/**
+ * Provider errors, made safe to show and short enough to read.
+ *
+ * Scrubbed because these strings reach a public page and a request URL can
+ * carry an API key. Nothing in the scanner puts one in a message today -
+ * Yahoo's is "Yahoo 429 for EUR/USD" - but a future error wrapping a URL
+ * would, and discovering that by finding a key on the dashboard is not an
+ * acceptable way to learn it.
+ *
+ * Deduplicated and capped: six pairs failing on one dead provider is one
+ * fact repeated six times, and the first distinct reasons are what matter.
+ */
+export function scrubErrors(errors, limit = 3) {
+  if (!Array.isArray(errors)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of errors) {
+    const clean = String(raw ?? '')
+      .replace(/(apikey|api_key|token|key)=[^&\s]+/gi, '$1=***')
+      .slice(0, 200);
+    /**
+     * One dead provider reads the same for every pair, so the pair is what
+     * must be ignored when grouping -- and it appears TWICE: once as the
+     * prefix the scanner adds, and again inside the provider's own message
+     * ("EUR/USD: Yahoo 429 for EUR/USD"). Dropping only the prefix leaves
+     * six distinct strings, which is what the first version of this did.
+     */
+    const gist = (clean.includes(':') ? clean.slice(clean.indexOf(':') + 1) : clean)
+      .replace(/\b[A-Z]{3}\/[A-Z]{3}\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (seen.has(gist)) continue;
+    seen.add(gist);
+    out.push(clean);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export async function finishRun(id, { ok, scanned, recorded, resolved, errors, detail }, env = process.env) {
