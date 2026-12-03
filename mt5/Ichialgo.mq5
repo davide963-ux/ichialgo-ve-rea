@@ -65,6 +65,32 @@ int     gPollFailures    = 0;
 string  gHalt            = "";
 int     gHaltReminders   = 0;
 
+/**
+ * Signals whose skip has already been logged.
+ *
+ * Only the LOG is suppressed. The signal itself is re-examined on every
+ * poll, because a skip is a statement about this moment and not about the
+ * trade: price that ran four pips past the entry can come back to it, and
+ * when it does the published stop and targets still apply, so the trade is
+ * exactly the one that was advertised.
+ */
+string  gSkipLogged[];
+
+bool SkipAlreadyLogged(const string tag)
+  {
+   for(int i = 0; i < ArraySize(gSkipLogged); i++)
+      if(gSkipLogged[i] == tag)
+         return(true);
+   return(false);
+  }
+
+void MarkSkipLogged(const string tag)
+  {
+   int n = ArraySize(gSkipLogged);
+   ArrayResize(gSkipLogged, n + 1);
+   gSkipLogged[n] = tag;
+  }
+
 //+------------------------------------------------------------------+
 //| One signal, as the feed describes it.                            |
 //+------------------------------------------------------------------+
@@ -672,22 +698,38 @@ void TryOpen(const Signal &s, const string sym, const string tag)
        * the time anyone reads the log the price has moved on. Printing what
        * it actually saw makes the decision auditable instead of arguable.
        */
-      int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
-      PrintFormat("Ichialgo: %s %s skipped - %s is %.2f pips from the %s entry (limit %.1f).",
-                  sym, s.isBuy ? "BUY" : "SELL",
-                  DoubleToString(now, dg), movedPips, DoubleToString(s.entry, dg), InpMaxSlipPips);
-      // Marked as dealt with, or every poll for the next several hours
-      // prints this same line about the same signal.
-      GlobalVariableSet(ScaleKey(tag, sym), 3);
+      /**
+       * LOGGED ONCE, BUT NOT WRITTEN OFF.
+       *
+       * The first version marked the signal as dealt with here, to stop the
+       * same line appearing every thirty seconds. That threw away trades:
+       * price four pips past the entry drifts back to it minutes later, the
+       * published stop and targets still apply, and the EA had already
+       * decided never to look again. The cure for a repeating log line is
+       * to log less, not to abandon a signal the server still lists.
+       */
+      if(!SkipAlreadyLogged(tag))
+        {
+         int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+         PrintFormat("Ichialgo: %s %s not taken yet - %s is %.2f pips from the %s entry (limit %.1f). Still watching.",
+                     sym, s.isBuy ? "BUY" : "SELL",
+                     DoubleToString(now, dg), movedPips, DoubleToString(s.entry, dg), InpMaxSlipPips);
+         MarkSkipLogged(tag);
+        }
       return;
      }
 
    double lots = LotsFor(sym, s.entry, s.sl);
    if(lots <= 0)
      {
-      PrintFormat("Ichialgo: %s skipped - %.1f%% of balance cannot cover a %.1f pip stop at this broker's minimum lot.",
-                  sym, InpRiskPercent, MathAbs(s.entry - s.sl) / pip);
-      GlobalVariableSet(ScaleKey(tag, sym), 3);
+      // Also logged once rather than written off: a deposit, or a smaller
+      // stop on the next signal, can make this tradeable later.
+      if(!SkipAlreadyLogged(tag))
+        {
+         PrintFormat("Ichialgo: %s not taken - %.1f%% of balance cannot cover a %.1f pip stop at this broker's minimum lot.",
+                     sym, InpRiskPercent, MathAbs(s.entry - s.sl) / pip);
+         MarkSkipLogged(tag);
+        }
       return;
      }
 
