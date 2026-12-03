@@ -33,7 +33,6 @@ const FIXTURES: Record<string, () => Promise<{ default: string }>> = {
   'GBP/USD': () => import('../../fixtures/market/GBPUSD_1H.csv?raw'),
   'USD/JPY': () => import('../../fixtures/market/USDJPY_1H.csv?raw'),
   'AUD/USD': () => import('../../fixtures/market/AUDUSD_1H.csv?raw'),
-  'USD/CAD': () => import('../../fixtures/market/USDCAD_1H.csv?raw'),
 };
 
 /**

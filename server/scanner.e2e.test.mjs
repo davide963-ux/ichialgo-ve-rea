@@ -110,6 +110,9 @@ run('runScan end to end', () => {
     SCAN_SIGNALS_FROM: 'none',
   };
 
+  /** Which pairs the candle stub will answer for. See the stub below. */
+  let served = ['EURUSD%3DX'];
+
   beforeAll(async () => {
     // Private schema: db.test.mjs runs in a parallel worker and truncates the
     // same table names.
@@ -142,6 +145,7 @@ run('runScan end to end', () => {
   beforeEach(async () => {
     await pool.query('truncate signals, scanner_runs restart identity');
     sent.length = 0;
+    served = ['EURUSD%3DX'];
     realFetch = globalThis.fetch;
     globalThis.fetch = async (url, init) => {
       /**
@@ -153,8 +157,13 @@ run('runScan end to end', () => {
         sent.push(JSON.parse(init.body).text);
         return { ok: true, status: 200, json: async () => ({ ok: true }) };
       }
-      // The real URL builder still ran; assert it asked for what we expect.
-      expect(String(url)).toContain('EURUSD%3DX');
+      /**
+       * The real URL builder still ran; assert it asked for what we expect.
+       * `served` is widened only by the test that needs a second pair on the
+       * scan list — strict everywhere else, so a scan that quietly asked for
+       * the wrong pair still fails here.
+       */
+      expect(served.some((want) => String(url).includes(want)), String(url)).toBe(true);
       return { ok: true, status: 200, json: async () => yahooBody(candles.slice(window.from, window.to)) };
     };
   });
@@ -560,6 +569,77 @@ run('runScan end to end', () => {
     const third = await runScan({ env: notifyEnv, now: Date.now() });
     expect(third.advanced).toBe(0);
     expect(sent.filter((m) => m.includes('TARGET HIT'))).toEqual([]);
+  });
+
+  /**
+   * A PAIR THAT IS DROPPED MUST NOT STRAND ITS OPEN TRADE.
+   *
+   * USD/CAD was taken out of config/pairs.ts on 2026-12-03 while it held an
+   * open position. Nothing in the scanner would have told anyone if that
+   * position had then been abandoned: it simply stops being scanned, and a
+   * row left at 'open' for ever is invisible until someone looks.
+   *
+   * The mechanism exists — the resolve pass walks every symbol that holds
+   * an open trade, not just the ones on the scan list — but it had no test,
+   * which is the same as not being able to rely on it.
+   */
+  describe('when a pair is dropped from the scan list', () => {
+    it('still resolves the trade it left open, and records nothing new for it', async () => {
+      window = { from: 0, to: 220 };
+      await runScan({ env, now: Date.now() });
+      const open = await openTrades(env);
+      expect(open.length, 'the fixture must leave trades open').toBeGreaterThan(0);
+      const trade = open[0];
+      expect(trade.symbol).toBe('EUR/USD');
+
+      /**
+       * Put this trade's targets inside what the wider window actually
+       * reaches, so it MUST resolve. Otherwise the test could pass by the
+       * window simply not deciding anything — which is the failure it is
+       * meant to catch, wearing a pass.
+       */
+      const entryIdx = candles.findIndex((c) => c.time === Number(trade.bar_time));
+      const after = candles.slice(entryIdx + 1, 300);
+      const long = trade.direction === 'LONG';
+      const entry = Number(trade.entry);
+      const best = long ? Math.max(...after.map((c) => c.high)) : Math.min(...after.map((c) => c.low));
+      const worst = long ? Math.min(...after.map((c) => c.low)) : Math.max(...after.map((c) => c.high));
+      const reach = best - entry;
+      expect(Math.abs(reach), "the window must move in the trade's favour").toBeGreaterThan(0);
+      const far = Math.abs(reach) * 3;
+
+      await pool.query(
+        `update signals set targets = $1::jsonb, take_profit = $2, stop_loss = $3,
+                            break_even = null, break_even_stop = null
+          where id = $4`,
+        [
+          JSON.stringify([entry + reach * 0.3, entry + reach * 0.6, entry + reach * 0.9]),
+          entry + reach * 0.9,
+          long ? worst - far : worst + far,
+          trade.id,
+        ],
+      );
+
+      const before = (await recentSignals({}, env)).filter((r) => r.symbol === 'EUR/USD').length;
+
+      /**
+       * Now EUR/USD is gone from the scan list entirely — exactly what
+       * dropping a pair from PAIRS does — while its positions are open.
+       * GBP/USD takes its place, and the stub is widened to answer for it.
+       */
+      served = ['EURUSD%3DX', 'GBPUSD%3DX'];
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env: { ...env, SCAN_SYMBOLS: 'GBP/USD' }, now: Date.now() });
+
+      // Looked at and decided, although nobody is scanning it any more.
+      expect(out.resolved, 'a delisted pair with an open trade must still be resolved').toBeGreaterThan(0);
+      const settled = (await recentSignals({}, env)).find((r) => r.id === trade.id);
+      expect(settled.result, 'the trade whose targets were reached must be closed').not.toBe('open');
+
+      // And nothing NEW was written for it: it is not being traded any more.
+      const now = (await recentSignals({}, env)).filter((r) => r.symbol === 'EUR/USD').length;
+      expect(now, 'a delisted pair must not get new signals').toBe(before);
+    });
   });
 
   /**

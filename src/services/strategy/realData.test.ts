@@ -19,7 +19,6 @@ import { describe, expect, it } from 'vitest';
 import audusd from '../../../fixtures/market/AUDUSD_1H.csv?raw';
 import eurusd from '../../../fixtures/market/EURUSD_1H.csv?raw';
 import gbpusd from '../../../fixtures/market/GBPUSD_1H.csv?raw';
-import usdcad from '../../../fixtures/market/USDCAD_1H.csv?raw';
 import usdjpy from '../../../fixtures/market/USDJPY_1H.csv?raw';
 import { BARS_PER_FIXTURE } from '../../config/fixtures';
 import { pipSize } from '../../lib/pips';
@@ -35,7 +34,6 @@ const PAIRS = [
   [gbpusd, 'GBP/USD'],
   [usdjpy, 'USD/JPY'],
   [audusd, 'AUD/USD'],
-  [usdcad, 'USD/CAD'],
 ] as const;
 
 /** "t,o,h,l,c" rows, one per bar, oldest first. */

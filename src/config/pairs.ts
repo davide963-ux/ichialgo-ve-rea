@@ -17,13 +17,26 @@ export function makePair(symbol: string): PairConfig {
   return { symbol: `${base}/${quote}`, base, quote, digits: quote === 'JPY' ? 3 : 5 };
 }
 
+/**
+ * USD/CAD was dropped on 2026-12-03. It was the only pair in the red —
+ * -60.3 pips over 11 closed trades, 3 won and 8 lost — while every other
+ * pair was in profit. It was also the most-traded of the seven, so it was
+ * costing the most to find that out.
+ *
+ * Removing it here takes it out of the scanner, the pair pages and the
+ * calculator. It does NOT erase its history: /pair/USDCAD and the history
+ * table still read those rows, because getPair falls back to makePair for
+ * a symbol that is no longer registered. An open USD/CAD trade also still
+ * resolves — the scanner looks at every symbol holding an open trade, not
+ * just the ones it scans, which is what stops a delisted pair leaving a
+ * position open for ever.
+ */
 export const MAJOR_PAIRS: PairConfig[] = [
   'EUR/USD',
   'GBP/USD',
   'USD/JPY',
   'USD/CHF',
   'AUD/USD',
-  'USD/CAD',
   'NZD/USD',
 ].map(makePair);
 
