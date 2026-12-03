@@ -662,8 +662,20 @@ void TryOpen(const Signal &s, const string sym, const string tag)
    double movedPips = MathAbs(now - s.entry) / pip;
    if(movedPips > InpMaxSlipPips)
      {
-      PrintFormat("Ichialgo: %s %s skipped - price is %.1f pips from the %.5f entry (limit %.1f).",
-                  sym, s.isBuy ? "BUY" : "SELL", movedPips, s.entry, InpMaxSlipPips);
+      /**
+       * The PRICE it compared against, at the symbol's own digits, and the
+       * distance to two decimals.
+       *
+       * The first version printed one decimal and no price, so a skip at
+       * 3.04 pips read as "3.0 pips ... (limit 3.0)" - a line that looks
+       * like a bug in the comparison and is impossible to check, because by
+       * the time anyone reads the log the price has moved on. Printing what
+       * it actually saw makes the decision auditable instead of arguable.
+       */
+      int dg = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      PrintFormat("Ichialgo: %s %s skipped - %s is %.2f pips from the %s entry (limit %.1f).",
+                  sym, s.isBuy ? "BUY" : "SELL",
+                  DoubleToString(now, dg), movedPips, DoubleToString(s.entry, dg), InpMaxSlipPips);
       // Marked as dealt with, or every poll for the next several hours
       // prints this same line about the same signal.
       GlobalVariableSet(ScaleKey(tag, sym), 3);
