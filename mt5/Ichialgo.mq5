@@ -61,6 +61,9 @@ input bool    InpAllowTrading  = false;       // Master switch. Leave off until 
 CTrade  trade;
 bool    gWhitelistWarned = false;
 int     gPollFailures    = 0;
+/** Why this EA is refusing to work, or "" when it is fine. */
+string  gHalt            = "";
+int     gHaltReminders   = 0;
 
 //+------------------------------------------------------------------+
 //| One signal, as the feed describes it.                            |
@@ -89,15 +92,34 @@ int OnInit()
    trade.SetDeviationInPoints(InpDeviation);
    trade.SetAsyncMode(false);
 
+   /**
+    * A BAD INPUT HALTS THIS EA. IT DOES NOT UNLOAD IT.
+    *
+    * Returning INIT_FAILED makes the terminal REMOVE the expert from the
+    * chart, so every typo costs a re-attach: fix the input, drag it back
+    * on, discover the next thing, drag it back on again. That is a miserable
+    * loop and it is the first thing anyone setting this up will hit.
+    *
+    * So a bad input leaves the EA loaded and halted instead. It says what is
+    * wrong, it trades nothing, and the fix is Properties -> Inputs -> OK,
+    * which re-runs OnInit in place.
+    */
+   gHalt = "";
+   gHaltReminders = 0;
    if(StringLen(InpApiKey) == 0)
+      gHalt = "no API key set. Right-click the chart -> Expert Advisors -> Properties -> Inputs,"
+              + " DOUBLE-CLICK the Value box next to ApiKey, paste the key, press Enter, then OK.";
+   else if(InpRiskPercent <= 0.0 || InpRiskPercent > 10.0)
+      gHalt = "RiskPercent must be above 0 and no more than 10.";
+
+   if(gHalt != "")
      {
-      Print("Ichialgo: no API key set. Put your key in the ApiKey input.");
-      return(INIT_FAILED);
-     }
-   if(InpRiskPercent <= 0.0 || InpRiskPercent > 10.0)
-     {
-      Print("Ichialgo: RiskPercent must be between 0 and 10.");
-      return(INIT_FAILED);
+      Print("Ichialgo HALTED: " + gHalt);
+      Alert("Ichialgo: " + gHalt);
+      // The timer still runs, so the reason is repeated rather than scrolling
+      // away under other experts' output and looking like silence.
+      EventSetTimer(30);
+      return(INIT_SUCCEEDED);
      }
 
    int period = (InpPollSeconds < 10 ? 10 : InpPollSeconds);
@@ -128,6 +150,16 @@ void OnTimer()
 //+------------------------------------------------------------------+
 void Poll()
   {
+   if(gHalt != "")
+     {
+      // Every few minutes, not every tick of the timer: loud enough to find,
+      // quiet enough to read the rest of the log around it.
+      if(gHaltReminders % 10 == 0)
+         Print("Ichialgo HALTED: " + gHalt);
+      gHaltReminders++;
+      return;
+     }
+
    string body = "";
    if(!Fetch(body))
      {
