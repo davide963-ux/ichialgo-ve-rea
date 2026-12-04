@@ -138,3 +138,52 @@ describe('vercel.json functions', () => {
     }
   });
 });
+
+/**
+ * Routing. Until this was fixed, one catch-all rewrite sent EVERY path to
+ * index.html: /robots.txt and /sitemap.xml came back as the app, and a URL
+ * that does not exist came back 200 — so search engines saw one empty page
+ * repeated at infinitely many addresses.
+ */
+describe('vercel.json routing', () => {
+  const rewrites = config.rewrites ?? [];
+
+  it('has no catch-all rewrite', () => {
+    for (const r of rewrites) {
+      expect(r.source, `rewrite ${r.source} swallows robots.txt, sitemap.xml and real 404s`).not.toMatch(/^\/\(|^\/:path\*|^\/\*/);
+    }
+  });
+
+  it('serves page files by clean URL, so /history is history.html', () => {
+    expect(config.cleanUrls).toBe(true);
+  });
+
+  it('sends only pair URLs to the pair shell', () => {
+    // With cleanUrls on, Vercel serves pair-shell.html at /pair-shell; a rewrite
+    // to the .html name finds nothing and every such URL 404s (seen on a preview).
+    expect(rewrites).toEqual([{ source: '/pair/:slug', destination: '/pair-shell' }]);
+  });
+
+  it('redirects the retired routes permanently instead of rendering a client redirect', () => {
+    const map = Object.fromEntries((config.redirects ?? []).map((r) => [r.source, [r.destination, r.permanent]]));
+    expect(map).toEqual({
+      '/backtest': ['/history', true],
+      '/results': ['/history', true],
+      '/performance': ['/history', true],
+      '/equity': ['/', true],
+    });
+  });
+
+  it('ships a robots.txt that names the sitemap and keeps crawlers off the operator page and the API', () => {
+    const robots = readFileSync(join(repo, 'public', 'robots.txt'), 'utf8');
+    expect(robots).toContain('Sitemap: https://www.ichialgo.world/sitemap.xml');
+    expect(robots).toMatch(/^Disallow: \/admin$/m);
+    expect(robots).toMatch(/^Disallow: \/api\/$/m);
+  });
+
+  it('runs the pre-render step as part of the build, after vite', () => {
+    const pkg = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'));
+    expect(pkg.scripts.build).toMatch(/vite build && npm run prerender:seo/);
+    expect(existsSync(join(repo, 'scripts', 'prerender-seo.mjs'))).toBe(true);
+  });
+});

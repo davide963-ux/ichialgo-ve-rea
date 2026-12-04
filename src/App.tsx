@@ -9,6 +9,7 @@ import { Dashboard } from './pages/Dashboard';
 import { History } from './pages/History';
 import { NotFound } from './pages/NotFound';
 import { PairPage } from './pages/PairPage';
+import { StrategyPage } from './pages/StrategyPage';
 import { useMarketStore } from './state/marketStore';
 
 /**
@@ -59,6 +60,7 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/pair/:slug" element={<PairPage />} />
+          <Route path="/strategy" element={<StrategyPage />} />
           <Route path="/history" element={<History />} />
           <Route path="/calculator" element={<CalculatorPage />} />
           {/* Not linked from the nav: it is an operator's page, not a

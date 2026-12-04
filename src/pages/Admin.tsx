@@ -30,6 +30,8 @@ import { openPips, signedPips } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
 import { SIZES, drawResults, loadLogo, type ImageFormat, type LogoArt } from '../lib/resultsImage';
 import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
+import { ADMIN } from '../config/seo';
+import { useSeo } from '../hooks/useSeo';
 import { Simulator } from '../components/Simulator';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
@@ -84,6 +86,7 @@ const RESULT_SHORT: Record<ManualResult, string> = {
 };
 
 export function Admin() {
+  useSeo(ADMIN);
   const [token, setToken] = useState(readToken);
   const [draftToken, setDraftToken] = useState('');
   const { signals: open, configured, reload } = useActiveSignals();

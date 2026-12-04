@@ -10,8 +10,31 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "source": "/pair/:slug",
+      "destination": "/pair-shell"
+    }
+  ],
+  "cleanUrls": true,
+  "redirects": [
+    {
+      "source": "/backtest",
+      "destination": "/history",
+      "permanent": true
+    },
+    {
+      "source": "/results",
+      "destination": "/history",
+      "permanent": true
+    },
+    {
+      "source": "/performance",
+      "destination": "/history",
+      "permanent": true
+    },
+    {
+      "source": "/equity",
+      "destination": "/",
+      "permanent": true
     }
   ]
 }
