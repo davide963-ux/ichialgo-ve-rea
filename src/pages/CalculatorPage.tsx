@@ -1,6 +1,9 @@
 import { Calculator } from '../components/Calculator';
+import { CALCULATOR } from '../config/seo';
+import { useSeo } from '../hooks/useSeo';
 
 export function CalculatorPage() {
+  useSeo(CALCULATOR);
   return (
     <main className="page">
       <div className="page-head">

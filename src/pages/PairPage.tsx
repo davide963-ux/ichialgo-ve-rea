@@ -1,9 +1,12 @@
+import { useMemo } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { EmptyState } from '../components/EmptyState';
 import { PairDetails } from '../components/PairDetails';
 import { slugToPair } from '../config/pairs';
+import { NOT_FOUND, pairSeo } from '../config/seo';
 import { DEFAULT_TIMEFRAME, isTimeframe, type Timeframe } from '../config/timeframes';
+import { useSeo } from '../hooks/useSeo';
 
 export function PairPage() {
   const { slug = '' } = useParams();
@@ -11,6 +14,7 @@ export function PairPage() {
   const symbol = slugToPair(slug);
   const tfParam = params.get('tf');
   const timeframe: Timeframe = isTimeframe(tfParam) ? tfParam : DEFAULT_TIMEFRAME;
+  useSeo(useMemo(() => (symbol ? pairSeo(symbol) : NOT_FOUND), [symbol]));
 
   if (!symbol) {
     return (

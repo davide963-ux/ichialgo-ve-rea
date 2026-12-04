@@ -6,7 +6,8 @@
   "description": "Ichialgo — quantitative Forex terminal (Twelve Data)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && npm run bundle:strategy && vite build && npm run migrate",
+    "build": "tsc -b && npm run bundle:strategy && vite build && npm run prerender:seo && npm run migrate",
+    "prerender:seo": "node scripts/prerender-seo.mjs",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",

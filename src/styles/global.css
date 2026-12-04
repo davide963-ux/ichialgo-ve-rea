@@ -1962,6 +1962,46 @@ select.input {
   flex-shrink: 0;
 }
 
+/* ═════════════════════ Long-form text (/strategy) ═════════════════════ */
+.prose {
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  max-width: 78ch;
+}
+.prose p {
+  margin: 0 0 12px;
+}
+.prose p:last-child {
+  margin-bottom: 0;
+}
+.prose ul {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.prose p + ul {
+  margin-top: 4px;
+}
+.prose a {
+  color: var(--mint);
+}
+.prose .faq + .faq {
+  margin-top: 16px;
+}
+.prose h3 {
+  margin: 0 0 4px;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.strategy-cta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ── the account simulator (admin only) ──────────────────────────────────
    Two equity curves side by side, because the database cannot say which of
    the two exit policies actually happened — see components/Simulator.tsx. */
