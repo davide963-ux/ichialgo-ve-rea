@@ -52,6 +52,17 @@ export type { Period, PeriodResult } from '../../lib/resultsPeriod';
  */
 export { paintResults, SIZES, UI_WEIGHTS, NUM_WEIGHTS, BROWSER_FONTS, LOGO_SRC } from '../../lib/resultsImage';
 export type { FontBook, ImageFormat, ImageSpec, LogoArt, PaintOptions } from '../../lib/resultsImage';
+/**
+ * Market hours, shared with the scanner.
+ *
+ * The dashboard already had this, to keep the staleness warning quiet at
+ * the weekend. The scanner needs the same answer to the same question, and
+ * two implementations of "is the market open" would eventually disagree
+ * about Friday evening - at which point one of them is warning about a
+ * scanner that is correctly idle, or a scan is burning credits into a shut
+ * market.
+ */
+export { isForexOpen } from '../../lib/scanHealth';
 export { PAIRS, getPair } from '../../config/pairs';
 export { ICHIMOKU } from '../../config/ichimokuStrategy';
 export type { EntryType, IchimokuConfig } from '../../config/ichimokuStrategy';

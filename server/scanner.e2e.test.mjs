@@ -117,6 +117,14 @@ run('runScan end to end', () => {
      * anchored to the fixture instead of to the clock.
      */
     SCAN_MAX_SIGNAL_AGE_BARS: '100000',
+    /**
+     * These fixtures are historical and this suite runs on whatever day CI
+     * happens to run. Without this, every test here fails every Saturday
+     * and Sunday - which is a test suite that lies about the code twice a
+     * week. The weekend skip is covered on its own below, with a `now` set
+     * to a known weekend.
+     */
+    SCAN_WHEN_CLOSED: '1',
   };
 
   /** Which pairs the candle stub will answer for. See the stub below. */
@@ -693,6 +701,69 @@ run('runScan end to end', () => {
     const third = await runScan({ env: notifyEnv, now: Date.now() });
     expect(third.advanced).toBe(0);
     expect(sent.filter((m) => m.includes('TARGET HIT'))).toEqual([]);
+  });
+
+  /**
+   * THE WEEKEND.
+   *
+   * Forex runs Sunday 22:00 UTC to Friday 22:00 UTC. Scanning across the
+   * closed market re-fetched Friday's candles every five minutes for two
+   * days and spent Twelve Data credits doing it - roughly 570 calls a
+   * weekend, against a daily ceiling that is already the binding
+   * constraint.
+   */
+  describe('while the market is closed', () => {
+    // 2026-12-05 is a Saturday; 2026-12-06 22:30Z is after the Sunday open.
+    const saturday = Date.parse('2026-12-05T12:00:00Z');
+    const fridayLate = Date.parse('2026-12-04T22:30:00Z');
+    const sundayOpen = Date.parse('2026-12-06T22:30:00Z');
+    const live = { ...env, SCAN_WHEN_CLOSED: '0' };
+
+    it('does nothing at all on a Saturday, and asks no provider', async () => {
+      window = { from: 0, to: 300 };
+      let calls = 0;
+      const stub = globalThis.fetch;
+      globalThis.fetch = async (u, i) => {
+        calls++;
+        return stub(u, i);
+      };
+
+      const out = await runScan({ env: live, now: saturday });
+      expect(out.ok).toBe(true);
+      expect(out.skipped).toBe('market closed');
+      expect(out.scanned).toBe(0);
+      expect(calls, 'no provider may be touched while the market is shut').toBe(0);
+      expect(await openTrades(env)).toHaveLength(0);
+    });
+
+    /**
+     * And no run row either. A heartbeat every five minutes for 48 hours
+     * is 576 rows of "closed", and the dashboard reads the same market
+     * hours so it does not need them.
+     */
+    it('writes no run row, so the weekend does not fill the log', async () => {
+      await runScan({ env: live, now: saturday });
+      const { rows } = await pool.query('select count(*)::int as n from scanner_runs');
+      expect(rows[0].n).toBe(0);
+    });
+
+    it('is already shut on Friday evening, after the close', async () => {
+      expect((await runScan({ env: live, now: fridayLate })).skipped).toBe('market closed');
+    });
+
+    it('runs again once Sunday evening opens', async () => {
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env: live, now: sundayOpen });
+      expect(out.skipped).toBeUndefined();
+      expect(out.scanned).toBe(1);
+    });
+
+    it('can be forced, for a catch-up after an outage over a close', async () => {
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env: { ...env, SCAN_WHEN_CLOSED: '1' }, now: saturday });
+      expect(out.skipped).toBeUndefined();
+      expect(out.scanned).toBe(1);
+    });
   });
 
   /**

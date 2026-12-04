@@ -61,6 +61,7 @@
 import {
   analyseIchimoku,
   ICHIMOKU,
+  isForexOpen,
   minBars,
   PAIRS,
   STRATEGY_CONFIG,
@@ -136,6 +137,12 @@ export function scannerConfig(env = process.env) {
      * PROVIDERS. Overridable so the order can be flipped from the dashboard
      * the day Yahoo starts answering again, or Twelve Data stops.
      */
+    /**
+     * Scan even when the market is shut. For tests, which run against
+     * historical fixtures on whatever day they happen to run, and for a
+     * manual catch-up after an outage that spanned a Friday close.
+     */
+    scanWhenClosed: env.SCAN_WHEN_CLOSED === '1' || env.SCAN_WHEN_CLOSED === 'true',
     providerOrder: (env.SCAN_PROVIDER_ORDER?.trim()
       ? env.SCAN_PROVIDER_ORDER.split(',')
       : ['twelvedata', 'yahoo']
@@ -524,6 +531,46 @@ export function resolveOpenTrade(trade, candles) {
 export async function runScan({ env = process.env, now = Date.now(), signal, source = null } = {}) {
   const cfg = scannerConfig(env);
   const barSeconds = TIMEFRAME_SECONDS[cfg.timeframe];
+
+  /**
+   * NOTHING HAPPENS WHILE THE MARKET IS SHUT.
+   *
+   * Forex runs Sunday 22:00 UTC to Friday 22:00 UTC. Scanning across the
+   * weekend fetched the same Friday candles every five minutes for two
+   * days, found the same nothing, and spent Twelve Data credits doing it -
+   * about 570 calls a weekend against a daily ceiling that is already the
+   * binding constraint.
+   *
+   * It returns BEFORE startRun, so no row is written either. A heartbeat
+   * every five minutes for 48 hours would be 576 rows of "closed" in
+   * scanner_runs, and the dashboard does not need them: scanHealth reads
+   * the same market hours and says "Market closed. Last scan 2 days ago"
+   * without warning about it.
+   *
+   * isForexOpen is the dashboard's own function, imported rather than
+   * reimplemented - two answers to "is the market open" would eventually
+   * disagree about Friday evening, and then either the page warns about a
+   * scanner that is correctly idle or the scanner trades into a shut
+   * market.
+   */
+  if (!cfg.scanWhenClosed && !isForexOpen(now)) {
+    return {
+      ok: true,
+      skipped: 'market closed',
+      timeframe: cfg.timeframe,
+      scanned: 0,
+      recorded: 0,
+      resolved: 0,
+      advanced: 0,
+      armed: 0,
+      stale: 0,
+      blockedByOpen: 0,
+      errors: [],
+      notified: { enabled: false, sent: 0, failed: 0 },
+      detail: {},
+    };
+  }
+
   const runId = await startRun({ source }, env);
 
   const errors = [];
