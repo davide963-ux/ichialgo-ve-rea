@@ -132,6 +132,17 @@ export function scannerConfig(env = process.env) {
      */
     maxSignalAgeBars: Math.max(1, Number(env.SCAN_MAX_SIGNAL_AGE_BARS ?? 2) || 2),
     /**
+     * Which candle source to ask first. Comma separated, names from
+     * PROVIDERS. Overridable so the order can be flipped from the dashboard
+     * the day Yahoo starts answering again, or Twelve Data stops.
+     */
+    providerOrder: (env.SCAN_PROVIDER_ORDER?.trim()
+      ? env.SCAN_PROVIDER_ORDER.split(',')
+      : ['twelvedata', 'yahoo']
+    )
+      .map((p) => p.trim().toLowerCase())
+      .filter((p) => p.length > 0),
+    /**
      * Bars opening before this are indicator history and nothing else: no
      * signal is produced from them and no position is opened on them.
      *
@@ -219,42 +230,62 @@ async function fetchFromTwelveData(symbol, timeframe, td, signal) {
   throw new Error(`Twelve Data: ${last?.message || last}`);
 }
 
+/** Each candle source, behind one signature. */
+const PROVIDERS = {
+  twelvedata: (symbol, timeframe, cfg, signal) => fetchFromTwelveData(symbol, timeframe, cfg.td, signal),
+  yahoo: (symbol, timeframe, cfg, signal) => fetchFromYahoo(symbol, timeframe, cfg.yahooRest, signal),
+};
+
 /**
- * Yahoo first, Twelve Data when Yahoo refuses.
+ * Candles, from the first source that will give them.
  *
- * WHY THE FALLBACK IS NOT OPTIONAL
- * ────────────────────────────────
- * Yahoo's chart endpoint is unofficial and rate-limits datacentre IP ranges.
- * From a browser on a home connection it is fine, which is why the app uses
- * it and why it costs no credits. From a serverless function it answers 429 —
- * every pair, every run. This scanner ran for four days returning
- * "Yahoo 429" seven times a scan and recording nothing at all.
+ * TWELVE DATA FIRST, YAHOO AS THE FALLBACK
+ * ────────────────────────────────────────
+ * It was the other way round, on the reasoning that Yahoo is free and
+ * Twelve Data's budget would never be the binding constraint. Yahoo's chart
+ * endpoint is unofficial and rate-limits datacentre IP ranges: from a
+ * browser on a home connection it is fine, which is why the app still uses
+ * it there, but from a serverless function it answers 429 to every pair of
+ * every run, and has done for days. Trying it first bought nothing and cost
+ * a failed round trip per pair before the real source was asked.
  *
- * So Yahoo stays FIRST, because when it works it is free, and Twelve Data
- * catches what it refuses. The browser already works this way
- * (YahooCandleRouter); this is the same arrangement on the server.
+ * So the paid, reliable source leads and the free one catches what it
+ * cannot serve. The cost is real and worth stating: Twelve Data's free tier
+ * is 800 calls per key per day, six pairs every five minutes is about 1,700
+ * a day, and the website's own quote polling shares those keys. The budget
+ * IS the constraint now, and SCAN_PROVIDER_ORDER exists so this can be
+ * flipped back without a deploy if Yahoo ever starts answering again.
  *
- * `state.yahooParked` makes that one decision per RUN rather than per pair.
- * Once Yahoo has refused, the other six pairs will be refused too — asking
- * anyway would spend six round trips to be told so, and leaning harder on an
- * endpoint that is already rate-limiting is how a soft limit becomes a hard
- * one.
+ * PARKING IS SYMMETRIC, WHICH IT WAS NOT BEFORE
+ * ─────────────────────────────────────────────
+ * Only Yahoo used to be parked after a refusal. With Twelve Data leading
+ * that is the wrong way round: it tries every key in turn, so a day with
+ * all keys exhausted would spend six attempts per pair, for every pair,
+ * before falling through — dozens of round trips to be told what the first
+ * one already said. Either source now gets one chance per RUN.
  */
 async function fetchCandles(symbol, timeframe, cfg, state, signal) {
-  if (!state.yahooParked) {
+  const reasons = [];
+  for (const name of cfg.providerOrder) {
+    const fetcher = PROVIDERS[name];
+    if (!fetcher) continue;
+    if (state.parked[name]) {
+      reasons.push(`${name} parked (${state.parked[name]})`);
+      continue;
+    }
     try {
-      return await fetchFromYahoo(symbol, timeframe, cfg.yahooRest, signal);
+      const candles = await fetcher(symbol, timeframe, cfg, signal);
+      state.used = name;
+      return candles;
     } catch (err) {
-      state.yahooParked = String(err?.message || err);
+      const why = String(err?.message || err);
+      state.parked[name] = why;
+      reasons.push(why);
     }
   }
-  try {
-    return await fetchFromTwelveData(symbol, timeframe, cfg.td, signal);
-  } catch (err) {
-    // Name both, or a run that failed everywhere looks like a Twelve Data
-    // problem when Yahoo was the first thing to go.
-    throw new Error(`${err?.message || err} (after ${state.yahooParked ?? 'Yahoo not tried'})`);
-  }
+  // Name every source that refused, or a run that failed everywhere reads
+  // as one provider's problem when the other went first.
+  throw new Error(reasons.join(' | ') || 'no candle provider configured');
 }
 
 /**
@@ -530,7 +561,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    */
   const announcements = [];
   /** Per-run provider state: see fetchCandles for why Yahoo is parked once. */
-  const providerState = { yahooParked: null };
+  const providerState = { parked: {}, used: null };
 
   // Fetch once per pair and use the same candles for both halves of the job.
   const open = await openTrades(env);
@@ -790,8 +821,13 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     errors,
     // Which provider actually served the run, so a silent switch to the
     // metered one is visible in the run log rather than only in the bill.
-    provider: providerState.yahooParked ? 'twelvedata' : 'yahoo',
-    yahooParked: providerState.yahooParked,
+    /** Which source actually served the candles, and what refused. */
+    provider: providerState.used,
+    providerOrder: cfg.providerOrder,
+    parked: providerState.parked,
+    // Kept so an existing dashboard or alert reading this field still sees
+    // the same thing: why Yahoo was not usable, or null when it was fine.
+    yahooParked: providerState.parked.yahoo ?? null,
     /** {sent, failed}. Both zero when no notifier is configured. */
     notified,
     detail: perPair,

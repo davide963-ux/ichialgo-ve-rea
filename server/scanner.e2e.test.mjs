@@ -400,7 +400,13 @@ run('runScan end to end', () => {
         return { ok: true, status: 200, json: async () => tdBody(candles.slice(0, 300)) };
       };
 
-      const out = await runScan({ env: withKey });
+      /**
+       * Twelve Data leads now, so a 429 from Yahoo should never even be
+       * seen: the scan is served before Yahoo is asked at all. Forcing the
+       * old order proves the fallback still works in the direction it is
+       * configured, which is the thing worth testing.
+       */
+      const out = await runScan({ env: { ...withKey, SCAN_PROVIDER_ORDER: 'yahoo,twelvedata' } });
       expect(out.ok).toBe(true);
       expect(out.errors).toEqual([]);
       expect(out.recorded).toBeGreaterThan(0);
@@ -412,6 +418,60 @@ run('runScan end to end', () => {
       // a hard one.
       expect(seen.yahoo).toBe(1);
       expect(seen.td).toBe(1); // one pair in SCAN_SYMBOLS
+    });
+
+    /**
+     * THE ORDER AS IT ACTUALLY SHIPS.
+     *
+     * Yahoo has answered 429 to every request from this host for days, so
+     * asking it first bought nothing and cost a failed round trip per pair.
+     * With Twelve Data leading it must not be touched at all.
+     */
+    it('serves the scan from Twelve Data without touching Yahoo', async () => {
+      const seen = { yahoo: 0, td: 0 };
+      globalThis.fetch = async (url) => {
+        if (String(url).includes('finance/chart')) {
+          seen.yahoo++;
+          return { ok: false, status: 429, json: async () => ({}) };
+        }
+        seen.td++;
+        return { ok: true, status: 200, json: async () => tdBody(candles.slice(0, 300)) };
+      };
+
+      const out = await runScan({ env: withKey });
+      expect(out.provider).toBe('twelvedata');
+      expect(out.recorded).toBeGreaterThan(0);
+      expect(seen.td).toBe(1);
+      expect(seen.yahoo, 'Yahoo must not be asked when Twelve Data answers').toBe(0);
+      expect(out.yahooParked).toBeNull();
+    });
+
+    /**
+     * And the other way: every key dead, Yahoo catches it. Twelve Data
+     * tries each key in turn, so without parking this would cost six
+     * attempts per pair for every pair.
+     */
+    it('falls through to Yahoo when every Twelve Data key is refused', async () => {
+      const seen = { yahoo: 0, td: 0 };
+      const realStub = globalThis.fetch;
+      globalThis.fetch = async (url, init) => {
+        if (String(url).includes('finance/chart')) {
+          seen.yahoo++;
+          return realStub(url, init);
+        }
+        seen.td++;
+        return { ok: false, status: 429, json: async () => ({}) };
+      };
+
+      const out = await runScan({
+        env: { ...env, TWELVEDATA_API_KEY_1: 'k1', TWELVEDATA_API_KEY_2: 'k2' },
+      });
+      expect(out.provider).toBe('yahoo');
+      expect(out.recorded).toBeGreaterThan(0);
+      expect(out.parked.twelvedata).toMatch(/429/);
+      // Both keys tried once, then parked for the run.
+      expect(seen.td).toBe(2);
+      expect(seen.yahoo).toBe(1);
     });
 
     it('tries the next pooled key when the first one is rejected', async () => {
@@ -453,7 +513,7 @@ run('runScan end to end', () => {
     });
   });
 
-  it('stays on Yahoo, and does not spend a credit, while Yahoo works', async () => {
+  it('stays on Yahoo, and spends no credit, when it is put first and works', async () => {
     window = { from: 0, to: 300 };
     let td = 0;
     const realStub = globalThis.fetch;
@@ -461,7 +521,9 @@ run('runScan end to end', () => {
       if (!String(url).includes('finance/chart')) td++;
       return realStub(url);
     };
-    const out = await runScan({ env: { ...env, TWELVEDATA_API_KEY_1: 'test-key' } });
+    const out = await runScan({
+      env: { ...env, TWELVEDATA_API_KEY_1: 'test-key', SCAN_PROVIDER_ORDER: 'yahoo,twelvedata' },
+    });
     expect(out.provider).toBe('yahoo');
     expect(out.yahooParked).toBeNull();
     expect(td, 'Twelve Data must not be touched when Yahoo answers').toBe(0);
