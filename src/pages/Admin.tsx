@@ -32,6 +32,7 @@ import { SIZES, drawResults, loadLogo, type ImageFormat, type LogoArt } from '..
 import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
 import { ADMIN } from '../config/seo';
 import { useSeo } from '../hooks/useSeo';
+import { Simulator } from '../components/Simulator';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
 
@@ -158,6 +159,7 @@ export function Admin() {
             }}
           />
           <ResultsImage signals={history.signals} />
+          <Simulator signals={history.signals} />
         </>
       )}
     </main>
