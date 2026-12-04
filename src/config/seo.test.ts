@@ -14,8 +14,8 @@ import { ADMIN, absoluteUrl, HOME, homeJsonLd, indexablePages, NOT_FOUND, pairSe
 const pages = indexablePages();
 
 describe('seo', () => {
-  it('lists every pair the scanner trades, plus home, history and the calculator', () => {
-    expect(pages.map((p) => p.path)).toEqual(['/', ...PAIRS.map((p) => `/pair/${p.symbol.replace('/', '')}`), '/history', '/calculator']);
+  it('lists every pair the scanner trades, plus home, the strategy, history and the calculator', () => {
+    expect(pages.map((p) => p.path)).toEqual(['/', '/strategy', ...PAIRS.map((p) => `/pair/${p.symbol.replace('/', '')}`), '/history', '/calculator']);
     expect(PAIRS.length).toBe(MAJOR_PAIRS.length);
   });
 

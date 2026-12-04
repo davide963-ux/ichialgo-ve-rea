@@ -82,11 +82,30 @@ function head(page, { jsonLd } = {}) {
   return tags.filter(Boolean).join('\n    ');
 }
 
+/** A long-form page's body: the same sections the app renders. */
+function sections(page) {
+  const parts = (page.sections ?? []).map((s) => {
+    const paras = (s.paragraphs ?? []).map((p) => `<p>${esc(p)}</p>`).join('');
+    const bullets = s.bullets?.length ? `<ul>${s.bullets.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : '';
+    const links = s.links?.length
+      ? `<ul>${s.links.map((l) => `<li><a href="${esc(l.href)}" rel="noopener">${esc(l.label)}</a></li>`).join('')}</ul>`
+      : '';
+    return `<section><h2>${esc(s.heading)}</h2>${paras}${bullets}${links}</section>`;
+  });
+  if (page.faq?.length) {
+    parts.push(
+      `<section><h2>Questions</h2>${page.faq.map((f) => `<h3>${esc(f.q)}</h3><p>${esc(f.a)}</p>`).join('')}</section>`,
+    );
+  }
+  return parts.join('');
+}
+
 function body(page) {
   const text = page.paragraphs.map((p) => `<p>${esc(p)}</p>`).join('');
   return (
     `<div id="root"><main class="page" data-prerendered="true">` +
     `<div class="page-head"><div><h1>${esc(page.h1)}</h1>${text}</div></div>` +
+    sections(page) +
     (page.index || page.path === null ? `<nav aria-label="Pages"><ul>${nav}</ul></nav>` : '') +
     `</main></div>`
   );
@@ -109,7 +128,8 @@ function write(rel, html) {
 const written = [];
 for (const page of seo.indexablePages()) {
   const rel = page.path === '/' ? 'index.html' : `${page.path.slice(1)}.html`;
-  written.push(write(rel, render(page, page.path === '/' ? { jsonLd: seo.homeJsonLd() } : {})));
+  const jsonLd = page.path === '/' ? seo.homeJsonLd() : page.path === '/strategy' ? seo.strategyJsonLd() : undefined;
+  written.push(write(rel, render(page, { jsonLd })));
 }
 written.push(write('admin.html', render(seo.ADMIN)));
 written.push(write('404.html', render(seo.NOT_FOUND)));

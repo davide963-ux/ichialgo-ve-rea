@@ -1628,11 +1628,11 @@ infinitely many addresses.
 npm run build
   vite build ──▶ dist/index.html (empty shell)
   prerender:seo (scripts/prerender-seo.mjs), reading src/config/seo.ts
-      ├─▶ dist/index.html, history.html, calculator.html, pair/EURUSD.html …
+      ├─▶ dist/index.html, strategy.html, history.html, calculator.html, pair/EURUSD.html …
       │     own <title>, description, canonical, Open Graph / Twitter tags,
       │     JSON-LD on the home page, and a static summary + links in #root
       ├─▶ dist/admin.html, 404.html, pair-shell.html   (noindex)
-      └─▶ dist/sitemap.xml                            (the 9 indexable pages)
+      └─▶ dist/sitemap.xml                            (the 10 indexable pages)
 public/robots.txt   allows everything but /admin and /api/, names the sitemap
 public/og-image.png 1200 × 630 link-preview image
 ```
@@ -1648,6 +1648,13 @@ Routing is the same on Vercel (`vercel.json`) and on `npm start`
 gets the noindex pair shell, the retired routes redirect permanently, and
 anything else is a real 404. `server/vercelConfig.test.mjs` fails if a
 catch-all rewrite comes back.
+
+**/strategy** is the one long-form page: every rule the scanner trades, in
+plain language, with an FAQ that is also published as FAQ structured data.
+Its text lives in `src/config/strategyPage.ts` and every number in it is read
+from the live config, so changing a setting changes the page on the next
+build. `strategyPage.test.ts` fails if the text and the config disagree, or
+if it mentions an entry that is switched off.
 
 **After deploying**, add the site to Google Search Console (`www.ichialgo.world`)
 and submit `https://www.ichialgo.world/sitemap.xml`. Nothing in the code can do

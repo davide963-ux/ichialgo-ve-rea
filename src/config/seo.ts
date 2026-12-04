@@ -21,6 +21,7 @@
  * description of the page, not a separate text written for robots.
  */
 import { PAIRS, pairToSlug } from './pairs';
+import { STRATEGY_FAQ, STRATEGY_SECTIONS, type Faq, type Section } from './strategyPage';
 
 export const SITE_URL = 'https://www.ichialgo.world';
 export const SITE_NAME = 'Ichialgo';
@@ -37,6 +38,9 @@ export interface PageSeo {
   /** Shown in #root before JavaScript runs. */
   h1: string;
   paragraphs: string[];
+  /** Long-form pages only: the body, rendered in full in the static HTML. */
+  sections?: Section[];
+  faq?: Faq[];
 }
 
 const pairName = (symbol: string) => symbol.replace('/', ' / ');
@@ -52,6 +56,20 @@ export const HOME: PageSeo = {
     'Ichialgo scans the major Forex pairs and runs one Ichimoku Cloud system on every closed bar. It takes two entries: a Kumo breakout, when price leaves the cloud and the cloud ahead turns with it, and a Tenkan/Kijun pullback, when a trend clear of the cloud dips to its lines and closes back through Kijun-sen.',
     'Every signal comes with its entry, a structural stop loss beyond Kijun-sen or the far cloud edge, three take-profits at one, two and three times the risk, and a break-even rule. Chikou Span confirms each one.',
   ],
+};
+
+export const STRATEGY: PageSeo = {
+  path: '/strategy',
+  title: 'Ichimoku Cloud trading strategy, rule by rule | Ichialgo',
+  description:
+    'The exact Ichimoku Cloud rules Ichialgo trades: Kumo breakout and Tenkan/Kijun pullback entries, Chikou confirmation, stop loss placement and take-profits.',
+  index: true,
+  h1: 'The Ichimoku Cloud strategy, rule by rule',
+  paragraphs: [
+    'Every rule the Ichialgo scanner trades, in plain language: what the Ichimoku lines are, the two entries, where the stop loss goes and how a trade is managed to its exit.',
+  ],
+  sections: STRATEGY_SECTIONS,
+  faq: STRATEGY_FAQ,
 };
 
 export const HISTORY: PageSeo = {
@@ -118,7 +136,7 @@ export function pairSeo(symbol: string): PageSeo {
 
 /** Every page that should be in the sitemap and pre-rendered as its own file. */
 export function indexablePages(): PageSeo[] {
-  return [HOME, ...PAIRS.map((p) => pairSeo(p.symbol)), HISTORY, CALCULATOR];
+  return [HOME, STRATEGY, ...PAIRS.map((p) => pairSeo(p.symbol)), HISTORY, CALCULATOR];
 }
 
 export const absoluteUrl = (path: string) => `${SITE_URL}${path === '/' ? '/' : path}`;
@@ -144,6 +162,32 @@ export function homeJsonLd(): object {
         operatingSystem: 'Any (web browser)',
         description: HOME.description,
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      },
+    ],
+  };
+}
+
+/** Structured data for /strategy: an article, and its questions as an FAQ. */
+export function strategyJsonLd(): object {
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'Article',
+        headline: STRATEGY.h1,
+        description: STRATEGY.description,
+        url: absoluteUrl('/strategy'),
+        image: OG_IMAGE,
+        inLanguage: 'en',
+        publisher: { '@type': 'Organization', name: SITE_NAME, url: `${SITE_URL}/` },
+      },
+      {
+        '@type': 'FAQPage',
+        mainEntity: STRATEGY_FAQ.map((f) => ({
+          '@type': 'Question',
+          name: f.q,
+          acceptedAnswer: { '@type': 'Answer', text: f.a },
+        })),
       },
     ],
   };
