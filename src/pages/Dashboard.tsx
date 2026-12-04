@@ -34,8 +34,11 @@ import { STRATEGY_CONFIG } from '../config/strategy';
 import { useNow } from '../hooks/useNow';
 import { formatAgo, formatClock } from '../lib/time';
 import { useMarketStore } from '../state/marketStore';
+import { HOME } from '../config/seo';
+import { useSeo } from '../hooks/useSeo';
 
 export function Dashboard() {
+  useSeo(HOME);
   const [params, setParams] = useSearchParams();
   const tfParam = params.get('tf');
   const timeframe: Timeframe = isTimeframe(tfParam) ? tfParam : DEFAULT_TIMEFRAME;

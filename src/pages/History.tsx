@@ -37,6 +37,8 @@ import { entryTag } from '../config/entryLabels';
 import { PairResultStrip, summarisePairs } from '../components/PairResultStrip';
 import { useSignalHistory, type StoredSignal } from '../hooks/useSignalHistory';
 import { formatNumber } from '../lib/format';
+import { HISTORY } from '../config/seo';
+import { useSeo } from '../hooks/useSeo';
 
 const ROWS = 80;
 
@@ -71,6 +73,7 @@ const RESULT: Record<StoredSignal['result'], { label: string; tone: string; hint
 };
 
 export function History() {
+  useSeo(HISTORY);
   const { status, configured, signals, stats, error, reload } = useSignalHistory();
   const [symbol, setSymbol] = useState<string | null>(null);
   const [entry, setEntry] = useState<string | null>(null);

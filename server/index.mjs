@@ -24,8 +24,16 @@ app.disable('x-powered-by');
 // Before the proxy: it 403s anything it does not recognise.
 app.use(history.middleware);
 app.use(api.middleware);
-app.use(express.static(dist, { index: false, maxAge: '1h' }));
-app.use((_req, res) => res.sendFile(path.join(dist, 'index.html'))); // SPA fallback
+// The same routing as vercel.json: each page has its own pre-rendered HTML
+// (scripts/prerender-seo.mjs), found by clean URL — /history is
+// history.html — so crawlers get that page's title and text. Any other
+// /pair/<slug> gets the pair shell; anything else is a real 404.
+for (const [from, to] of [['/backtest', '/history'], ['/results', '/history'], ['/performance', '/history'], ['/equity', '/']]) {
+  app.get(from, (_req, res) => res.redirect(308, to));
+}
+app.use(express.static(dist, { index: 'index.html', extensions: ['html'], maxAge: '1h' }));
+app.get(/^\/pair\/[^/]+\/?$/, (_req, res) => res.sendFile(path.join(dist, 'pair-shell.html')));
+app.use((_req, res) => res.status(404).sendFile(path.join(dist, '404.html')));
 
 app.listen(port, host, () => {
   const { twelvedata } = api.config;

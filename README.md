@@ -1616,6 +1616,43 @@ before exposing it beyond your machine.
 If you use your own reverse proxy instead, copy the **GET-only allowlist** from `server/api.mjs`.
 Don't use a catch-all `/v3/` rule.
 
+### Search engines and link previews
+
+The app is a single-page React app, so on its own every URL serves the same
+empty `<div id="root">` with the same title. Until this was fixed, a catch-all
+rewrite also answered `/robots.txt`, `/sitemap.xml` and every URL that does
+not exist with that page and a 200, so search engines saw one empty page at
+infinitely many addresses.
+
+```
+npm run build
+  vite build ──▶ dist/index.html (empty shell)
+  prerender:seo (scripts/prerender-seo.mjs), reading src/config/seo.ts
+      ├─▶ dist/index.html, history.html, calculator.html, pair/EURUSD.html …
+      │     own <title>, description, canonical, Open Graph / Twitter tags,
+      │     JSON-LD on the home page, and a static summary + links in #root
+      ├─▶ dist/admin.html, 404.html, pair-shell.html   (noindex)
+      └─▶ dist/sitemap.xml                            (the 9 indexable pages)
+public/robots.txt   allows everything but /admin and /api/, names the sitemap
+public/og-image.png 1200 × 630 link-preview image
+```
+
+React's `createRoot` replaces the static summary as soon as the app mounts,
+so visitors see the live page and a crawler that does not run JavaScript still
+reads real text. `useSeo()` in each page keeps the title and tags right as the
+visitor moves around without a reload, from the same strings in
+`src/config/seo.ts`.
+
+Routing is the same on Vercel (`vercel.json`) and on `npm start`
+(`server/index.mjs`): clean URLs serve the page files, any other `/pair/<slug>`
+gets the noindex pair shell, the retired routes redirect permanently, and
+anything else is a real 404. `server/vercelConfig.test.mjs` fails if a
+catch-all rewrite comes back.
+
+**After deploying**, add the site to Google Search Console (`www.ichialgo.world`)
+and submit `https://www.ichialgo.world/sitemap.xml`. Nothing in the code can do
+that step.
+
 ### Testing against a mock provider
 `TWELVEDATA_REST_URL` overrides the upstream host, for local testing only. Point it at a mock
 server that returns Twelve Data-shaped JSON to exercise LOADING, ONLINE, OFFLINE and ERROR states

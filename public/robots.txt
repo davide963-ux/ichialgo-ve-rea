@@ -1,0 +1,7 @@
+# Ichialgo. Every page is open to crawlers except the operator page and the
+# API, which serves data rather than pages.
+User-agent: *
+Disallow: /admin
+Disallow: /api/
+
+Sitemap: https://www.ichialgo.world/sitemap.xml
