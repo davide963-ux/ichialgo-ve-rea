@@ -204,3 +204,68 @@ describe('simulate', () => {
     expect(scale.final).toBeLessThanOrEqual(full.final);
   });
 });
+
+/**
+ * One strategy, two entries, measured apart.
+ *
+ * On the first 59 closed trades the breakout made +8.8R and the pullback
+ * lost 7.8R. Combined that is +1R and looks like a system with no edge;
+ * split, it is one entry carrying the other. A total that hides which half
+ * is working is the kind of number that keeps a losing rule alive.
+ */
+describe('simulate by entry type', () => {
+  const at = (n: number) => 1_800_000_000 + n * 3600;
+  const win = (id: string, entry_type: string, n: number) =>
+    row({ id, entry_type, exit_at: at(n), targets_hit: 3, result: 'tp3', exit_price: 1.103 });
+  const loss = (id: string, entry_type: string, n: number) =>
+    row({ id, entry_type, exit_at: at(n), targets_hit: 0, result: 'sl', exit_price: 1.099 });
+
+  const rows = [
+    win('a', 'breakout', 1),
+    win('b', 'breakout', 2),
+    loss('c', 'pullback', 3),
+    loss('d', 'pullback', 4),
+  ];
+
+  it('splits the account by which entry fired', () => {
+    const breakout = simulate(rows, { entryType: 'breakout', costPips: 0, policy: 'full' });
+    const pullback = simulate(rows, { entryType: 'pullback', costPips: 0, policy: 'full' });
+
+    expect(breakout.trades).toBe(2);
+    expect(pullback.trades).toBe(2);
+    expect(breakout.totalR).toBeCloseTo(6, 6); // two 3R winners
+    expect(pullback.totalR).toBeCloseTo(-2, 6); // two 1R losers
+  });
+
+  /** The point: the combined figure hides which half is working. */
+  it('adds up to the combined run, which is why the combined run hides it', () => {
+    const all = simulate(rows, { costPips: 0, policy: 'full' });
+    const breakout = simulate(rows, { entryType: 'breakout', costPips: 0, policy: 'full' });
+    const pullback = simulate(rows, { entryType: 'pullback', costPips: 0, policy: 'full' });
+
+    expect(all.trades).toBe(4);
+    expect(all.totalR).toBeCloseTo(breakout.totalR + pullback.totalR, 6);
+    // Combined says "+4R, fine". Split says one entry is losing money.
+    expect(all.totalR).toBeGreaterThan(0);
+    expect(pullback.totalR).toBeLessThan(0);
+  });
+
+  it('takes both when no entry is named', () => {
+    expect(simulate(rows, { entryType: null }).trades).toBe(4);
+  });
+
+  it('is an empty account for an entry nothing used', () => {
+    const out = simulate(rows, { entryType: 'nonesuch' });
+    expect(out.trades).toBe(0);
+    expect(out.final).toBe(out.capital);
+  });
+
+  it('combines with the pair filter rather than replacing it', () => {
+    const mixed = [
+      win('x', 'breakout', 5),
+      row({ id: 'y', symbol: 'GBP/USD', entry_type: 'breakout', exit_at: at(6), targets_hit: 3, result: 'tp3', exit_price: 1.103 }),
+    ];
+    expect(simulate(mixed, { entryType: 'breakout' }).trades).toBe(2);
+    expect(simulate(mixed, { entryType: 'breakout', symbol: 'GBP/USD' }).trades).toBe(1);
+  });
+});

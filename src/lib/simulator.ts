@@ -46,6 +46,15 @@ export interface SimOptions {
   costPips?: number;
   policy?: ExitPolicy;
   symbol?: string | null;
+  /**
+   * 'breakout' or 'pullback', or null for both.
+   *
+   * One strategy, two entries — and they are worth measuring apart. On the
+   * first 59 closed trades the breakout made +8.8R and the pullback lost
+   * 7.8R, which nets out to almost nothing and is completely invisible in a
+   * combined figure.
+   */
+  entryType?: string | null;
 }
 
 export interface SimPoint {
@@ -131,6 +140,7 @@ export function simulate(signals: readonly StoredSignal[], opts: SimOptions = {}
 
   const rows = signals
     .filter((s) => (opts.symbol == null ? true : s.symbol === opts.symbol))
+    .filter((s) => (opts.entryType == null ? true : s.entry_type === opts.entryType))
     .filter((s) => s.exit_at !== null)
     .slice()
     .sort((a, b) => (a.exit_at ?? 0) - (b.exit_at ?? 0));

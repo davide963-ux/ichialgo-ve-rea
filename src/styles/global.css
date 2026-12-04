@@ -2139,3 +2139,55 @@ i.sim-scale {
 i.sim-full {
   background: var(--text-2);
 }
+
+/* The entry-type split inside the simulator. In R, because two populations
+   of trades with different stop sizes cannot share a pip column. */
+.sim-entries {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 12px);
+  background: var(--panel-3);
+}
+
+.sim-entries-head {
+  font-size: var(--fs-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.sim-entries table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+
+.sim-entries th {
+  text-align: right;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  padding-bottom: 6px;
+}
+
+.sim-entries th:first-child,
+.sim-entries td:first-child {
+  text-align: left;
+}
+
+.sim-entries td {
+  text-align: right;
+  padding: 5px 0;
+  font-variant-numeric: tabular-nums;
+  border-top: 1px solid var(--line);
+}
+
+.sim-entries-total td {
+  font-weight: 700;
+  border-top: 1px solid var(--line-strong);
+}
+
+.sim-entries .sim-note {
+  margin-top: 10px;
+}

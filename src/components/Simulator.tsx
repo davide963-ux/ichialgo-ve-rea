@@ -25,15 +25,38 @@ export function Simulator({ signals }: { signals: readonly StoredSignal[] }) {
   const [riskPercent, setRiskPercent] = useState(1);
   const [costPips, setCostPips] = useState(0.7);
   const [symbol, setSymbol] = useState<string | null>(null);
+  const [entryType, setEntryType] = useState<string | null>(null);
 
   const pairs = useMemo(() => [...new Set(signals.map((s) => s.symbol))].sort(), [signals]);
 
   const scale = useMemo(
-    () => simulate(signals, { capital, riskPercent, costPips, symbol, policy: 'scale' }),
-    [signals, capital, riskPercent, costPips, symbol],
+    () => simulate(signals, { capital, riskPercent, costPips, symbol, entryType, policy: 'scale' }),
+    [signals, capital, riskPercent, costPips, symbol, entryType],
   );
   const full = useMemo(
-    () => simulate(signals, { capital, riskPercent, costPips, symbol, policy: 'full' }),
+    () => simulate(signals, { capital, riskPercent, costPips, symbol, entryType, policy: 'full' }),
+    [signals, capital, riskPercent, costPips, symbol, entryType],
+  );
+
+  /**
+   * The two entries, always shown and never filtered away.
+   *
+   * One strategy fires on a Kumo breakout and on a Kijun/Tenkan pullback,
+   * and a single total cannot say which of them is working. It took
+   * splitting these to see that the breakout was carrying the pullback
+   * almost exactly — so this is a permanent fixture rather than something
+   * behind the filter, which is where a question nobody thinks to ask goes
+   * to die.
+   */
+  const byEntry = useMemo(
+    () =>
+      [...new Set(signals.map((s) => s.entry_type).filter((e): e is string => !!e))]
+        .sort()
+        .map((type) => ({
+          type,
+          r: simulate(signals, { capital, riskPercent, costPips, symbol, entryType: type, policy: 'scale' }),
+        }))
+        .filter((x) => x.r.trades > 0),
     [signals, capital, riskPercent, costPips, symbol],
   );
 
@@ -94,7 +117,17 @@ export function Simulator({ signals }: { signals: readonly StoredSignal[] }) {
             ))}
           </select>
         </label>
+        <label>
+          <span className="muted">Entry</span>
+          <select value={entryType ?? ''} onChange={(e) => setEntryType(e.target.value || null)}>
+            <option value="">Both entries</option>
+            <option value="breakout">Kumo breakout</option>
+            <option value="pullback">Kijun/Tenkan pullback</option>
+          </select>
+        </label>
       </div>
+
+      {byEntry.length > 1 && <EntrySplit rows={byEntry} />}
 
       <div className="sim-band">
         <SimCard title="Scaling out in thirds" sub="what the EA does" r={scale} tone="scale" />
@@ -110,6 +143,74 @@ export function Simulator({ signals }: { signals: readonly StoredSignal[] }) {
         them.
       </p>
     </section>
+  );
+}
+
+const ENTRY_LABEL: Record<string, string> = {
+  breakout: 'Kumo breakout',
+  pullback: 'Kijun/Tenkan pullback',
+};
+
+/**
+ * Which entry is carrying the system.
+ *
+ * In R, not pips, and not money: these are two populations of trades with
+ * different stop sizes, and R is the only unit in which they can sit in the
+ * same column. Shown under the scale-out policy, which is what the EA runs.
+ *
+ * Always visible, because a combined total is exactly what hid this.
+ */
+function EntrySplit({ rows }: { rows: readonly { type: string; r: SimResult }[] }) {
+  const total = rows.reduce((sum, x) => sum + x.r.totalR, 0);
+  return (
+    <div className="sim-entries">
+      <div className="sim-entries-head muted">By entry, scaling out</div>
+      <table>
+        <thead>
+          <tr>
+            <th>Entry</th>
+            <th>Trades</th>
+            <th>Win</th>
+            <th>Total R</th>
+            <th>Avg R</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ type, r }) => {
+            const good = r.totalR >= 0;
+            return (
+              <tr key={type}>
+                <td>{ENTRY_LABEL[type] ?? type}</td>
+                <td>{r.trades}</td>
+                <td>{r.winRate.toFixed(0)}%</td>
+                <td className={good ? 'pos' : 'neg'}>
+                  {good ? '+' : '−'}
+                  {Math.abs(r.totalR).toFixed(2)}
+                </td>
+                <td className={r.totalR >= 0 ? 'pos' : 'neg'}>
+                  {r.totalR >= 0 ? '+' : '−'}
+                  {Math.abs(r.totalR / Math.max(1, r.trades)).toFixed(3)}
+                </td>
+              </tr>
+            );
+          })}
+          <tr className="sim-entries-total">
+            <td>Both</td>
+            <td>{rows.reduce((n, x) => n + x.r.trades, 0)}</td>
+            <td />
+            <td className={total >= 0 ? 'pos' : 'neg'}>
+              {total >= 0 ? '+' : '−'}
+              {Math.abs(total).toFixed(2)}
+            </td>
+            <td />
+          </tr>
+        </tbody>
+      </table>
+      <p className="muted sim-note">
+        If one of these is negative while the total is positive, the other is carrying it — and the
+        combined figure above will never say so.
+      </p>
+    </div>
   );
 }
 
