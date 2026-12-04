@@ -11,7 +11,7 @@
   "rewrites": [
     {
       "source": "/pair/:slug",
-      "destination": "/pair-shell.html"
+      "destination": "/pair-shell"
     }
   ],
   "cleanUrls": true,

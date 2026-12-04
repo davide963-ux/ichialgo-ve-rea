@@ -159,7 +159,9 @@ describe('vercel.json routing', () => {
   });
 
   it('sends only pair URLs to the pair shell', () => {
-    expect(rewrites).toEqual([{ source: '/pair/:slug', destination: '/pair-shell.html' }]);
+    // With cleanUrls on, Vercel serves pair-shell.html at /pair-shell; a rewrite
+    // to the .html name finds nothing and every such URL 404s (seen on a preview).
+    expect(rewrites).toEqual([{ source: '/pair/:slug', destination: '/pair-shell' }]);
   });
 
   it('redirects the retired routes permanently instead of rendering a client redirect', () => {
