@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
+import { InstallPrompt } from './components/InstallPrompt';
 import { DEFAULT_TIMEFRAME, isTimeframe } from './config/timeframes';
 import { useMarketDataConnection } from './hooks/useMarketData';
 import { useStrategyEngine } from './hooks/useSignals';
@@ -57,6 +58,7 @@ export default function App() {
       <div className="app">
         <StrategyRunner />
         <Navbar />
+        <InstallPrompt />
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/pair/:slug" element={<PairPage />} />

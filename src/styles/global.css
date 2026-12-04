@@ -2191,3 +2191,69 @@ i.sim-full {
 .sim-entries .sim-note {
   margin-top: 10px;
 }
+
+/* ── the install invitation ──────────────────────────────────────────────
+   Chrome no longer guarantees its own banner and its guidance is for the
+   page to provide the control; iOS cannot be prompted at all. Fixed to the
+   bottom so it never pushes the market data around, and dismissible,
+   because an invitation that cannot be closed is an advert. */
+.install-bar {
+  position: fixed;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 10px 12px;
+  font-size: var(--fs-sm);
+  background: var(--panel-2, var(--panel));
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+
+.install-bar img {
+  flex-shrink: 0;
+  border-radius: 8px;
+}
+
+.install-bar > span {
+  flex: 1;
+  line-height: 1.35;
+}
+
+.install-bar .btn {
+  flex-shrink: 0;
+  padding: 7px 14px;
+}
+
+.install-close {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.install-close:hover {
+  color: var(--text);
+  background: rgba(127, 127, 127, 0.14);
+}
+
+@media (max-width: 380px) {
+  /* The strapline is the first thing to go: the verb and the button are
+     what the bar is for. It was 420px, which hid it on every common phone
+     - 390 and 412 are the two widths most of them report. */
+  .install-bar > span .muted {
+    display: none;
+  }
+}
