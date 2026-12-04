@@ -30,6 +30,7 @@ import { openPips, signedPips } from '../lib/pips';
 import { useNow } from '../hooks/useNow';
 import { SIZES, drawResults, loadLogo, type ImageFormat, type LogoArt } from '../lib/resultsImage';
 import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
+import { Simulator } from '../components/Simulator';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
 
@@ -155,6 +156,7 @@ export function Admin() {
             }}
           />
           <ResultsImage signals={history.signals} />
+          <Simulator signals={history.signals} />
         </>
       )}
     </main>

@@ -1961,3 +1961,141 @@ select.input {
   display: block;
   flex-shrink: 0;
 }
+
+/* ── the account simulator (admin only) ──────────────────────────────────
+   Two equity curves side by side, because the database cannot say which of
+   the two exit policies actually happened — see components/Simulator.tsx. */
+.sim-note {
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  max-width: 72ch;
+  margin: 10px 0 0;
+}
+
+.sim-band {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.sim-card {
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 12px);
+  background: var(--panel-3);
+}
+
+/* The two policies are keyed by colour everywhere they appear: the card's
+   edge, the curve, and the legend. */
+.sim-card-scale {
+  border-left: 3px solid var(--mint);
+}
+.sim-card-full {
+  border-left: 3px solid var(--text-2);
+}
+
+.sim-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-sm);
+}
+
+.sim-figure {
+  margin-top: 10px;
+  font-size: 2rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.sim-return {
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-stats {
+  margin: 12px 0 0;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-xs);
+}
+
+.sim-stats > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sim-stats dt {
+  color: var(--muted);
+}
+
+.sim-stats dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-chart {
+  margin-top: 16px;
+}
+
+.sim-curve {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 12px);
+}
+
+.sim-zero {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.sim-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* Drawn second, so the policy the EA actually runs sits on top. */
+path.sim-full {
+  stroke: var(--text-2);
+  opacity: 0.75;
+}
+path.sim-scale {
+  stroke: var(--mint);
+}
+
+.sim-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: var(--fs-xs);
+}
+
+.sim-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-key {
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+i.sim-scale {
+  background: var(--mint);
+}
+i.sim-full {
+  background: var(--text-2);
+}
