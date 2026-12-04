@@ -119,6 +119,19 @@ export function scannerConfig(env = process.env) {
      */
     lookbackBars: Math.max(1, Number(env.SCAN_LOOKBACK_BARS ?? 48) || 48),
     /**
+     * How old a bar may be and still OPEN a trade.
+     *
+     * The lookback above exists so a gap in scanning is caught up. That is
+     * right for history and wrong for trading: after an outage it handed the
+     * group two NZD/USD entries whose bars had closed seventeen and
+     * twenty-three hours earlier, as if they had just fired. Nobody can take
+     * an entry from yesterday, and the EA's own slip rule refuses them,
+     * so announcing them is noise that looks like a signal.
+     *
+     * Two bars, so a missed scan or two still recovers, and a day does not.
+     */
+    maxSignalAgeBars: Math.max(1, Number(env.SCAN_MAX_SIGNAL_AGE_BARS ?? 2) || 2),
+    /**
      * Bars opening before this are indicator history and nothing else: no
      * signal is produced from them and no position is opened on them.
      *
@@ -498,6 +511,11 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * have come apart, which is worth seeing in the run log.
    */
   let blockedByOpen = 0;
+  /**
+   * Signals too old to open a trade on. Non-zero means scanning had a gap
+   * and the catch-up found bars nobody could still trade.
+   */
+  let stale = 0;
   /** Trades this run closed, so they no longer block anything. */
   const closedThisRun = new Set();
   /**
@@ -673,12 +691,45 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
        */
       const stillOpen = (openBySymbol.get(symbol) ?? []).filter((t) => !closedThisRun.has(t.id));
       const blocked = [];
+      const staleRows = [];
       const admitted = [];
-      for (const row of rows) {
-        if (stillOpen.some((t) => Number(t.bar_time) < row.bar_time)) blocked.push(row);
-        else admitted.push(row);
+
+      /**
+       * ONE OPEN TRADE PER PAIR. THE BATCH COUNTS TOO.
+       *
+       * The previous rule compared each row against trades the DATABASE
+       * already held and nothing else, so a scan that detected two signals
+       * for one pair admitted both: neither was stored yet, so neither
+       * blocked the other. That is exactly how NZD/USD ended up with two
+       * open trades six hours apart, recorded in the same run — a pair of
+       * entries the group was told about together.
+       *
+       * It needs the whole lookback window to be empty of signals for the
+       * pair, which it is for all but a couple of scans a day, and that is
+       * why it survived this long.
+       *
+       * Oldest first, and only the first one admitted. Live, the earliest
+       * signal is the one that would have been taken and the rest would
+       * have been blocked behind it, so replaying in that order is what
+       * keeps the stored history matching what the rule actually says.
+       */
+      const nowSeconds = Math.floor(now / 1000);
+      const maxAge = cfg.maxSignalAgeBars * barSeconds;
+      for (const row of [...rows].sort((a, b) => a.bar_time - b.bar_time)) {
+        // Age is measured from the bar's CLOSE, which is the first moment
+        // the signal could have been acted on at all.
+        if (nowSeconds - (row.bar_time + barSeconds) > maxAge) {
+          staleRows.push(row);
+          continue;
+        }
+        if (stillOpen.length > 0 || admitted.length > 0) {
+          blocked.push(row);
+          continue;
+        }
+        admitted.push(row);
       }
       if (blocked.length > 0) blockedByOpen += blocked.length;
+      if (staleRows.length > 0) stale += staleRows.length;
 
       /**
         * The ids the database actually took — not what the detector found.
@@ -701,6 +752,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
         considered: rows.length,
         recorded: added,
         ...(blocked.length > 0 ? { blockedByOpen: blocked.length } : {}),
+        ...(staleRows.length > 0 ? { stale: staleRows.length } : {}),
       };
     } catch (err) {
       errors.push(`${symbol}: ${err?.message || String(err)}`);
@@ -731,6 +783,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     /** Targets banked this run on trades that are still open. */
     advanced,
     armed,
+    stale,
     blockedByOpen,
     /** Echoed so a run log says which history it belongs to. */
     signalsFrom: cfg.signalsFrom,

@@ -108,6 +108,15 @@ run('runScan end to end', () => {
      * a trade before it.
      */
     SCAN_SIGNALS_FROM: 'none',
+    /**
+     * Same reason as the cutoff above: every fixture bar is historical, and
+     * the staleness cap would read all of them as too old to trade, so this
+     * suite would assert that a working scanner records nothing.
+     *
+     * What the cap actually does is covered on its own below, with a `now`
+     * anchored to the fixture instead of to the clock.
+     */
+    SCAN_MAX_SIGNAL_AGE_BARS: '100000',
   };
 
   /** Which pairs the candle stub will answer for. See the stub below. */
@@ -172,6 +181,26 @@ run('runScan end to end', () => {
     globalThis.fetch = realFetch;
   });
 
+  /**
+   * Walk the window forward the way a live scanner sees the market: a bar
+   * at a time, each run resolving what the last one opened before it may
+   * open anything else.
+   *
+   * This replaced a single 300-bar scan. That scan recorded a heap of
+   * signals in one go and the tests asserted it did — which was only ever
+   * possible because the scanner would open SEVERAL trades on one pair from
+   * one window. It cannot now, so a test that wants a history has to let
+   * time pass, which is also a truer picture of what production does.
+   */
+  const walk = async (from, to, step = 20) => {
+    let total = 0;
+    for (let edge = from; edge <= to; edge += step) {
+      window = { from: 0, to: edge };
+      total += (await runScan({ env })).recorded;
+    }
+    return total;
+  };
+
   it('records signals, opens trades and logs the run', async () => {
     window = { from: 0, to: 300 };
     const out = await runScan({ env, now: Date.now() });
@@ -180,16 +209,20 @@ run('runScan end to end', () => {
     expect(out.errors).toEqual([]);
     expect(out.scanned).toBe(1);
     /**
-     * A handful, not a heap. This bound used to be 10 and the scanner
-     * comfortably cleared it by writing every signal in its window as a
-     * separate open trade — which is the bug one-trade-per-pair fixed. A
-     * 300-bar window now yields single figures, because the pair is silent
-     * between a signal and its stop or target.
+     * ONE. A scan may open at most one trade per pair, and only one pair is
+     * scanned here. This used to be `greaterThan(2)` and passed because the
+     * scanner wrote every signal in its window as a separate open trade -
+     * the bug that put two NZD/USD positions on the board at once.
      */
-    expect(out.recorded).toBeGreaterThan(2);
+    expect(out.recorded).toBe(1);
 
+    // Let the market run so there is a history to check the shape of.
+    await walk(320, 500);
     const rows = await recentSignals({ limit: 1000 }, env);
-    expect(rows.length).toBe(out.recorded);
+    expect(rows.length, 'walking forward must build a history').toBeGreaterThan(2);
+
+    // Never more than one open trade on the pair, at any point.
+    expect(rows.filter((r) => r.result === 'open').length).toBeLessThanOrEqual(1);
     /**
      * Every row carries a usable ticket AND the Ichimoku detail behind it. The
      * detail is checked here rather than only in the unit test because the
@@ -214,9 +247,14 @@ run('runScan end to end', () => {
     for (const r of rows) {
       expect(r.direction === 'LONG' || r.direction === 'SHORT').toBe(true);
       expect(Number(r.stop_pips)).toBeGreaterThan(0);
-      // Entry is the signal bar's close, so every recorded signal is a trade:
-      // 'nofill' cannot occur any more and must not appear.
-      expect(['open', 'tp', 'sl']).toContain(r.result);
+      /**
+       * Entry is the signal bar's close, so every recorded signal is a
+       * trade: 'nofill' cannot occur any more and must not appear. The list
+       * is everything the exit engine can produce - break-even and the
+       * three scaled targets included, which walking the window forward
+       * actually reaches where a single scan never did.
+       */
+      expect(['open', 'tp', 'tp1', 'tp2', 'tp3', 'sl', 'be', 'expired']).toContain(r.result);
 
       expect(r.kumo === 'above' || r.kumo === 'below').toBe(true);
       expect(r.direction).toBe(r.kumo === 'above' ? 'LONG' : 'SHORT');
@@ -256,7 +294,9 @@ run('runScan end to end', () => {
       }
     }
 
-    const [logged] = await pool.query('select * from scanner_runs').then((r) => r.rows);
+    const [logged] = await pool
+      .query('select * from scanner_runs order by id asc limit 1')
+      .then((r) => r.rows);
     expect(logged.ok).toBe(true);
     expect(logged.recorded).toBe(out.recorded);
     expect(logged.finished_at).toBeTruthy();
@@ -267,7 +307,7 @@ run('runScan end to end', () => {
     const first = await runScan({ env });
     const second = await runScan({ env });
 
-    expect(first.recorded).toBeGreaterThan(2);
+    expect(first.recorded).toBe(1);
     expect(second.recorded).toBe(0);
     expect((await recentSignals({ limit: 1000 }, env)).length).toBe(first.recorded);
   });
@@ -282,14 +322,35 @@ run('runScan end to end', () => {
     const openAfterFirst = (await recentSignals({ limit: 1000 }, env)).filter((r) => r.result === 'open');
     expect(openAfterFirst.length, 'the first window must leave trades running').toBeGreaterThan(0);
 
-    // The market moves on: 200 more hours of candles.
-    window = { from: 0, to: 500 };
-    const second = await runScan({ env });
-    expect(second.resolved, 'later candles must resolve earlier trades').toBeGreaterThan(0);
+    /**
+     * The market moves on - a step at a time, not 200 bars in one jump.
+     *
+     * A single leap to bar 500 pushes the trade's entry bar outside the 300
+     * candles a scan fetches, and the resolver can only answer 'expired'
+     * for a trade it can no longer see. That resolves it, which is why a
+     * bare `resolved > 0` passed while nothing had actually been decided by
+     * price. Walking forward is both the real behaviour and the only way
+     * this test means what it says.
+     */
+    let resolved = 0;
+    for (let edge = 320; edge <= 500; edge += 20) {
+      window = { from: 0, to: edge };
+      resolved += (await runScan({ env })).resolved;
+    }
+    expect(resolved, 'later candles must resolve earlier trades').toBeGreaterThan(0);
 
     const rows = await recentSignals({ limit: 1000 }, env);
-    const closed = rows.filter((r) => r.result === 'tp' || r.result === 'sl');
-    expect(closed.length).toBeGreaterThan(0);
+    /**
+     * Every outcome that means "finished with a measured result". This read
+     * `'tp' || 'sl'` and silently matched nothing once scaling out replaced
+     * the single target with tp1..tp3 - so it asserted over an empty list
+     * and passed for years on the strength of trades it never looked at.
+     */
+    const closed = rows.filter((r) => ['tp', 'tp1', 'tp2', 'tp3', 'sl', 'be'].includes(r.result));
+    expect(closed.length, 'price must have decided at least one trade').toBeGreaterThan(0);
+    // And none of them expired unseen, which would mean the walk was too
+    // coarse and this test had gone back to proving nothing.
+    expect(rows.filter((r) => r.result === 'expired').length).toBe(0);
 
     for (const c of closed) {
       expect(c.result_pips).not.toBeNull();
@@ -297,8 +358,8 @@ run('runScan end to end', () => {
       expect(Number(c.bars_held)).toBeGreaterThanOrEqual(0);
       // A take profit must gain and a stop must lose: a sign error here would
       // make a losing strategy read as a winning one.
-      if (c.result === 'tp') expect(Number(c.result_pips)).toBeGreaterThan(0);
-      if (c.result === 'sl') expect(Number(c.result_pips)).toBeLessThan(0);
+      if (c.result.startsWith('tp')) expect(Number(c.result_pips), c.id).toBeGreaterThan(0);
+      if (c.result === 'sl') expect(Number(c.result_pips), c.id).toBeLessThan(0);
     }
   });
 
@@ -426,8 +487,9 @@ run('runScan end to end', () => {
     const notifyEnv = { ...env, TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '42' };
 
     const first = await runScan({ env: notifyEnv, now: Date.now() });
-    expect(first.recorded).toBeGreaterThan(2);
-    // One message per row that genuinely went in.
+    // One per pair per scan is the rule; what matters here is that the
+    // message count tracks the rows that genuinely went in.
+    expect(first.recorded).toBe(1);
     expect(first.notified).toEqual({ enabled: true, sent: first.recorded, failed: 0 });
     expect(sent).toHaveLength(first.recorded);
     expect(sent[0]).toContain('FOREX SIGNAL');
@@ -462,7 +524,7 @@ run('runScan end to end', () => {
   it('runs the scan normally when no notifier is configured', async () => {
     window = { from: 0, to: 300 };
     const out = await runScan({ env, now: Date.now() });
-    expect(out.recorded).toBeGreaterThan(2);
+    expect(out.recorded).toBe(1);
     expect(out.notified).toEqual({ enabled: false, sent: 0, failed: 0 });
     expect(sent).toEqual([]);
   });
@@ -484,7 +546,7 @@ run('runScan end to end', () => {
 
     expect(out.ok).toBe(true);
     expect(out.errors).toEqual([]);
-    expect(out.recorded).toBeGreaterThan(2);
+    expect(out.recorded).toBe(1);
     // Not silent about it: a notifier that stopped working is visible in
     // the run log rather than looking like a market with no setups.
     expect(out.notified.failed).toBe(out.recorded);
@@ -569,6 +631,99 @@ run('runScan end to end', () => {
     const third = await runScan({ env: notifyEnv, now: Date.now() });
     expect(third.advanced).toBe(0);
     expect(sent.filter((m) => m.includes('TARGET HIT'))).toEqual([]);
+  });
+
+  /**
+   * TWO OPEN TRADES ON ONE PAIR. THE BUG THIS SUITE DID NOT CATCH.
+   *
+   * NZD/USD ended up with two open positions whose bars were six hours
+   * apart and whose detected_at was identical: one scan recorded both. The
+   * gate compared each candidate against trades the DATABASE already held
+   * and nothing else, so when a 24-hour lookback found two signals for a
+   * pair with nothing open, neither blocked the other.
+   *
+   * It needed a quiet pair and a scan gap to show, which is why it survived
+   * so long - and why the fixture, which produces twelve signals in one
+   * window, is a far harsher test of it than production ever was.
+   */
+  describe('one open trade per pair', () => {
+    it('records one signal from a window full of them, not all of them', async () => {
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env });
+
+      // The detector genuinely found several; only one was admitted.
+      expect(out.detail['EUR/USD'].considered).toBeGreaterThan(2);
+      expect(out.recorded).toBe(1);
+      expect(out.blockedByOpen).toBe(out.detail['EUR/USD'].considered - 1);
+
+      const open = await openTrades(env);
+      expect(open).toHaveLength(1);
+    });
+
+    it('admits the EARLIEST of them, which is the one that would have been taken', async () => {
+      window = { from: 0, to: 300 };
+      await runScan({ env });
+      const [taken] = await openTrades(env);
+
+      // Every other signal the detector found is later than the one taken.
+      const second = await runScan({ env });
+      expect(second.recorded).toBe(0);
+      expect(Number(taken.bar_time)).toBeLessThan(candles[299].time);
+    });
+
+    it('never holds more than one at a time, however the market moves', async () => {
+      /**
+       * Asserted ACROSS the walk, not at the end. The first draft checked
+       * that the same trade was still open forty bars later, which is not
+       * the rule and was not even true - price had closed it and the pair
+       * was free again, exactly as it should be. What must never happen is
+       * two at once.
+       */
+      for (let edge = 300; edge <= 460; edge += 20) {
+        window = { from: 0, to: edge };
+        await runScan({ env });
+        const open = await openTrades(env);
+        expect(open.length, `two open trades after scanning to bar ${edge}`).toBeLessThanOrEqual(1);
+      }
+      // And the walk has to have actually traded, or this proves nothing.
+      expect((await recentSignals({ limit: 100 }, env)).length).toBeGreaterThan(1);
+    });
+  });
+
+  /**
+   * SIGNALS TOO OLD TO TRADE ARE NOT ANNOUNCED AS NEW.
+   *
+   * The same NZD/USD run posted entries whose bars had closed seventeen and
+   * twenty-three hours earlier. The lookback exists to catch up after a gap
+   * in scanning, which is right for history and wrong for trading: nobody
+   * can take yesterday's entry, and the EA's slip rule refuses it anyway.
+   */
+  describe('stale signals', () => {
+    /** `now` far past the fixture, so every bar in it is ancient. */
+    const longAfter = (candles[299].time + 40 * 3600) * 1000;
+
+    it('opens nothing from bars older than the age limit', async () => {
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env: { ...env, SCAN_MAX_SIGNAL_AGE_BARS: '2' }, now: longAfter });
+
+      expect(out.recorded).toBe(0);
+      expect(out.stale).toBeGreaterThan(0);
+      expect(await openTrades(env)).toHaveLength(0);
+      expect(sent, 'and nothing was announced to the group').toEqual([]);
+    });
+
+    it('takes the same signal when the limit is wide enough', async () => {
+      /**
+       * The same window and the same clock, with only the limit changed -
+       * so the difference is the limit and nothing else. Anchoring to a
+       * particular fixture bar instead would depend on which bar the
+       * detector happens to fire on, which is not what is under test.
+       */
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env: { ...env, SCAN_MAX_SIGNAL_AGE_BARS: '100000' }, now: longAfter });
+      expect(out.recorded).toBe(1);
+      expect(out.stale).toBe(0);
+    });
   });
 
   /**
