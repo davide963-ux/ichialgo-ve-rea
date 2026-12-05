@@ -28,9 +28,42 @@
  * 'sl' on such a row would put a number in the table that the rule itself
  * could never produce.
  */
-import { closeTrade, openTrades } from './db.mjs';
+import { closeTrade, getSetting, openTrades, putSetting } from './db.mjs';
+import { ENTRIES_KEY, readEntries, validateEntries } from './settings.mjs';
 import { formatResolution, notify } from './notify.mjs';
 import { pipsOf } from './strategy.bundle.mjs';
+
+/**
+ * Read which entries are switched on.
+ *
+ * Always answers, even on a database where the row has never been written:
+ * absent means the code's defaults, which is the state every deployment
+ * starts in.
+ */
+export async function readEntrySwitches(env = process.env) {
+  return readEntries(await getSetting(ENTRIES_KEY, env));
+}
+
+/**
+ * Switch an entry on or off.
+ *
+ * Refuses to turn BOTH off. A scanner that cannot produce a signal is not
+ * a configuration - it would look exactly like a quiet market, and whoever
+ * set it would have no way to tell the difference a week later.
+ */
+export async function setEntrySwitches(input, env = process.env) {
+  const entries = validateEntries(input);
+  if (entries === null) {
+    return {
+      ok: false,
+      error: 'BAD_ENTRIES',
+      errorMessage: 'At least one entry must stay on, or the scanner can never produce a signal.',
+    };
+  }
+  await putSetting(ENTRIES_KEY, entries, env);
+  return { ok: true, entries };
+}
+
 
 /**
  * Outcomes a human may record. 'open' is not one: that is not a close.

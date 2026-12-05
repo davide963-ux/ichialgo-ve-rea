@@ -33,6 +33,7 @@ import { buildPeriod, periodLabel, type Period } from '../lib/resultsPeriod';
 import { ADMIN } from '../config/seo';
 import { useSeo } from '../hooks/useSeo';
 import { Simulator } from '../components/Simulator';
+import { EntrySwitches } from '../components/EntrySwitches';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
 
@@ -158,6 +159,7 @@ export function Admin() {
               history.reload();
             }}
           />
+          <EntrySwitches token={token} />
           <ResultsImage signals={history.signals} />
           <Simulator signals={history.signals} />
         </>

@@ -614,6 +614,27 @@ export async function advanceTrade({ id, targetsHit, bankedPips = null }, env = 
 }
 
 /**
+ * One operator setting, or null when it has never been written.
+ *
+ * Null is the normal state and means "use the code's defaults" — see
+ * db/migrations/0014 for why nothing is seeded.
+ */
+export async function getSetting(key, env = process.env) {
+  const q = sql(env);
+  const [row] = await q`select value from settings where key = ${key}`;
+  return row ? row.value : null;
+}
+
+/** Write one, replacing whatever was there. */
+export async function putSetting(key, value, env = process.env) {
+  const q = sql(env);
+  await q`
+    insert into settings (key, value, updated_at)
+    values (${key}, ${JSON.stringify(value)}::jsonb, now())
+    on conflict (key) do update set value = excluded.value, updated_at = now()`;
+}
+
+/**
  * Record that a trade's stop has moved to break-even. True only if THIS call
  * is the one that recorded it.
  *

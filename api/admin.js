@@ -23,7 +23,7 @@
  */
 import { isConfigured } from '../server/db.mjs';
 import { bearerOf, secretsMatch } from '../server/scanAuth.mjs';
-import { closeByHand } from '../server/admin.mjs';
+import { closeByHand, readEntrySwitches, setEntrySwitches } from '../server/admin.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -87,7 +87,17 @@ export default async function handler(req, res) {
       );
       return send(res, out.ok ? 200 : 400, out);
     }
-    return send(res, 400, { error: 'UNKNOWN_ACTION', errorMessage: "action must be 'close'." });
+    if (body?.action === 'entries') {
+      return send(res, 200, { ok: true, entries: await readEntrySwitches(process.env) });
+    }
+    if (body?.action === 'setEntries') {
+      const out = await setEntrySwitches(body.entries, process.env);
+      return send(res, out.ok ? 200 : 400, out);
+    }
+    return send(res, 400, {
+      error: 'UNKNOWN_ACTION',
+      errorMessage: "action must be 'close', 'entries' or 'setEntries'.",
+    });
   } catch (err) {
     return send(res, 500, { error: 'ADMIN_FAILED', errorMessage: err?.message || String(err) });
   }

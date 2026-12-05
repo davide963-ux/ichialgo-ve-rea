@@ -30,7 +30,29 @@
  * strategy file and fails if one appears.
  */
 
+/**
+ * Which entries may open a trade.
+ *
+ * One strategy, two entries, and they do not have to be measured together:
+ * on the first 59 closed trades the breakout made +8.8R while the pullback
+ * lost 7.8R, which a combined figure of +1R says nothing about. These let
+ * either be switched off from the admin page and the result watched.
+ *
+ * The switch is honoured INSIDE the detector rather than by filtering what
+ * it returns, and that distinction matters. The detector replays a position
+ * per pair: an entry that is "off" but still allowed to arm would block the
+ * other one from firing, and the experiment would measure something nobody
+ * asked for.
+ */
+export interface EnabledEntries {
+  breakout: boolean;
+  pullback: boolean;
+}
+
 export interface IchimokuConfig {
+  /** Which entries may open a trade. Both, unless told otherwise. */
+  entries: EnabledEntries;
+
   // ── entry A: the Kumo breakout ─────────────────────────────────────────
   /**
    * How long a cloud break stays live waiting for the span twist, in bars.
@@ -258,6 +280,7 @@ export interface IchimokuConfig {
 }
 
 export const ICHIMOKU: IchimokuConfig = {
+  entries: { breakout: true, pullback: true },
   twistWithinBars: 52,
   confirmWithinBars: 26,
   chikouFiltersPullback: true,

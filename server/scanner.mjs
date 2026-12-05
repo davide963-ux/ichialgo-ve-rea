@@ -78,7 +78,8 @@ import {
 } from './strategy.bundle.mjs';
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
-import { advanceTrade, armBreakEven, closeTrade, finishRun, openTrades, recordSignals, startRun } from './db.mjs';
+import { advanceTrade, armBreakEven, closeTrade, finishRun, getSetting, openTrades, recordSignals, startRun } from './db.mjs';
+import { ENTRIES_KEY, readEntries } from './settings.mjs';
 import { formatBreakEven, formatProgress, formatResolution, formatSignal, notify } from './notify.mjs';
 
 /**
@@ -573,6 +574,15 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
 
   const runId = await startRun({ source }, env);
 
+  /**
+   * Which entries may open a trade, read fresh every run.
+   *
+   * Not cached: the whole point is that it can be flipped from the admin
+   * page and take effect on the next scan rather than the next deploy.
+   * One indexed read of a single row is not worth caching around.
+   */
+  const entries = readEntries(await getSetting(ENTRIES_KEY, env));
+
   const errors = [];
   const perPair = {};
   let recorded = 0;
@@ -708,7 +718,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
         candles,
         symbol,
         cfg.timeframe,
-        { ...ICHIMOKU, tradeFrom: cfg.signalsFrom },
+        { ...ICHIMOKU, tradeFrom: cfg.signalsFrom, entries },
         now,
       );
       if (reason === 'not-enough-bars') {
@@ -862,6 +872,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     advanced,
     armed,
     stale,
+    entries,
     blockedByOpen,
     /** Echoed so a run log says which history it belongs to. */
     signalsFrom: cfg.signalsFrom,

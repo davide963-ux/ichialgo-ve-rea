@@ -515,7 +515,16 @@ export function analyseIchimoku(
     // A close back out of the cloud while a retest in the same direction is
     // waiting is that retest's confirmation, not a fresh break.
     const retestWaiting = pending?.kind === 'retest' && pending.direction === (long ? 'LONG' : 'SHORT');
-    if (prevSide !== null && f.side !== prevSide && clear && !retestWaiting) {
+    /**
+     * `entries.breakout` gates the ARM, not just the emit.
+     *
+     * A break that arms and then never fires still occupies `pending`, and
+     * `pending.kind === 'breakout'` is exactly what stops a pullback arming
+     * underneath it. Switching the breakout off while letting it arm would
+     * therefore suppress pullbacks too, and the experiment would measure
+     * neither entry.
+     */
+    if (config.entries.breakout && prevSide !== null && f.side !== prevSide && clear && !retestWaiting) {
       pending = {
         kind: 'breakout',
         direction: long ? 'LONG' : 'SHORT',
@@ -689,7 +698,9 @@ export function analyseIchimoku(
     }
 
     // ── entry B: the pullback completes on its confirming close ──────────
-    if (pullbackSetupHolds(f, long, config)) {
+    // Switched off, the whole block is skipped: no arm, no fire, and no
+    // `pending` left behind to interfere with the breakout.
+    if (config.entries.pullback && pullbackSetupHolds(f, long, config)) {
       const maxDip = config.maxDipBeyondLine === null ? null : config.maxDipBeyondLine * f.range;
       // A bar that touches the line AND closes back through Kijun on the
       // trade's candle is a complete setup on its own when pullbackSameBar

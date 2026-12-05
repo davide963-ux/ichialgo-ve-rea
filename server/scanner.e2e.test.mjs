@@ -21,7 +21,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { migrate, openTrades, recentSignals, resetClient, setDriver } from './db.mjs';
+import { migrate, openTrades, putSetting, recentSignals, resetClient, setDriver } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
 import { runScan } from './scanner.mjs';
 
@@ -160,7 +160,9 @@ run('runScan end to end', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('truncate signals, scanner_runs restart identity');
+    // settings too: a row written by one test is operator state that would
+    // otherwise decide what the next one scans.
+    await pool.query('truncate signals, scanner_runs, settings restart identity');
     sent.length = 0;
     served = ['EURUSD%3DX'];
     realFetch = globalThis.fetch;
@@ -701,6 +703,71 @@ run('runScan end to end', () => {
     const third = await runScan({ env: notifyEnv, now: Date.now() });
     expect(third.advanced).toBe(0);
     expect(sent.filter((m) => m.includes('TARGET HIT'))).toEqual([]);
+  });
+
+  /**
+   * SWITCHING AN ENTRY OFF.
+   *
+   * One strategy, two entries, and they can be traded apart - the breakout
+   * made +8.8R over the first 59 closed trades while the pullback lost
+   * 7.8R, which is a difference worth being able to test rather than argue
+   * about.
+   */
+  describe('entry switches', () => {
+    const only = async (entries) => {
+      await putSetting('entries', entries, env);
+      window = { from: 0, to: 300 };
+      // Walk forward so both entries get a chance to fire over the window.
+      for (let edge = 300; edge <= 460; edge += 20) {
+        window = { from: 0, to: edge };
+        await runScan({ env });
+      }
+      return (await recentSignals({ limit: 500 }, env)).map((r) => r.entry_type);
+    };
+
+    it('records both when both are on', async () => {
+      const types = await only({ breakout: true, pullback: true });
+      expect(new Set(types)).toEqual(new Set(['breakout', 'pullback']));
+    });
+
+    it('records no pullbacks when the pullback is off', async () => {
+      const types = await only({ breakout: true, pullback: false });
+      expect(types.length, 'the breakout must still trade').toBeGreaterThan(0);
+      expect(types).not.toContain('pullback');
+    });
+
+    it('records no breakouts when the breakout is off', async () => {
+      const types = await only({ breakout: false, pullback: true });
+      expect(types.length, 'the pullback must still trade').toBeGreaterThan(0);
+      expect(types).not.toContain('breakout');
+    });
+
+    /**
+     * THE ONE THE IMPLEMENTATION TURNS ON.
+     *
+     * A disabled breakout that still ARMED would sit in `pending` and stop
+     * a pullback arming underneath it, so switching the breakout off would
+     * quietly suppress both. Filtering the detector's output instead of
+     * gating it would do exactly that, and the experiment would measure
+     * nothing.
+     */
+    it('lets the pullback trade MORE when the breakout is off, not less', async () => {
+      const both = (await only({ breakout: true, pullback: true })).filter((t) => t === 'pullback').length;
+      await pool.query('truncate signals, scanner_runs restart identity');
+      const alone = (await only({ breakout: false, pullback: true })).filter((t) => t === 'pullback').length;
+      expect(alone).toBeGreaterThanOrEqual(both);
+    });
+
+    it('reports which entries the run used', async () => {
+      await putSetting('entries', { breakout: true, pullback: false }, env);
+      window = { from: 0, to: 300 };
+      expect((await runScan({ env })).entries).toEqual({ breakout: true, pullback: false });
+    });
+
+    it('runs both when nothing has ever been written', async () => {
+      window = { from: 0, to: 300 };
+      expect((await runScan({ env })).entries).toEqual({ breakout: true, pullback: true });
+    });
   });
 
   /**
