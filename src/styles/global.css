@@ -2312,3 +2312,66 @@ i.sim-full {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
+
+/* ── Push notifications ─────────────────────────────────────────────────── */
+
+/*
+ * An inline offer, not a fixed bar: the install invitation already owns the
+ * bottom of the screen, and two floating prompts competing for the same corner
+ * is how both get dismissed unread.
+ */
+.push-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  font-size: var(--fs-sm);
+  background: var(--panel-2, var(--panel));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.push-toggle .btn,
+.push-toggle .btn-ghost {
+  flex-shrink: 0;
+}
+
+.push-toggle > .muted {
+  flex: 1;
+  min-width: 180px;
+  line-height: 1.35;
+}
+
+.push-toggle .admin-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* The iOS and blocked cases: a sentence, not a control. */
+.push-note {
+  margin: 0 0 18px;
+  padding: 10px 14px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  background: var(--panel-2, var(--panel));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+/*
+ * 380px, not 420: the common Android widths are 360, 390 and 412, and a
+ * breakpoint above them hides the explanation on nearly every real phone.
+ */
+@media (max-width: 380px) {
+  .push-toggle {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .push-toggle .btn,
+  .push-toggle .btn-ghost {
+    width: 100%;
+  }
+}

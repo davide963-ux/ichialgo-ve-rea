@@ -435,3 +435,19 @@ export async function notify(messages, env = process.env, deps = {}) {
   }
   return { enabled: true, sent, failed, ...(errors.length > 0 ? { errors } : {}) };
 }
+
+/**
+ * One scanner event as Telegram text.
+ *
+ * The scanner keeps a single list of the things the database accepted, and
+ * each notifier formats that list for itself (see server/push.mjs). This is
+ * Telegram's half of that: a dispatcher over the four formatters above, so
+ * adding a fifth kind of event cannot reach one channel and miss the other.
+ */
+export function telegramTextOf(event) {
+  if (event.kind === 'signal') return formatSignal(event.row);
+  if (event.kind === 'breakEven') return formatBreakEven(event.trade);
+  if (event.kind === 'target') return formatProgress(event.trade, event.targetsHit, event.total);
+  if (event.kind === 'resolution') return formatResolution(event.trade, event.outcome);
+  return null;
+}

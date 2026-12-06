@@ -80,7 +80,8 @@ import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
 import { advanceTrade, armBreakEven, closeTrade, finishRun, getSetting, openTrades, recordSignals, startRun } from './db.mjs';
 import { ENTRIES_KEY, readEntries } from './settings.mjs';
-import { formatBreakEven, formatProgress, formatResolution, formatSignal, notify } from './notify.mjs';
+import { notify, telegramTextOf } from './notify.mjs';
+import { pushAll } from './push.mjs';
 
 /**
  * Bars to fetch per pair.
@@ -616,7 +617,15 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * is the order things happened across the whole run, not interleaved with
    * whatever order the pairs were fetched in.
    */
-  const announcements = [];
+  /**
+   * What the database accepted this run, as events rather than as text.
+   *
+   * Each notifier formats this list for itself: Telegram wants twenty lines
+   * with a risk warning, a lock screen wants one line. Keeping ONE list means
+   * a new kind of event cannot be wired to one channel and forgotten on the
+   * other, which is exactly what two parallel arrays would eventually do.
+   */
+  const events = [];
   /** Per-run provider state: see fetchCandles for why Yahoo is parked once. */
   const providerState = { parked: {}, used: null };
 
@@ -646,7 +655,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
           if (await closeTrade({ id: trade.id, ...outcome }, env)) {
             resolved++;
             closedThisRun.add(trade.id);
-            announcements.push(formatResolution(trade, outcome));
+            events.push({ kind: 'resolution', trade, outcome });
           }
         } else if (outcome) {
           /**
@@ -677,7 +686,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
              */
             if ((trade.targets_hit ?? 0) === 0 && outcome.targetsHit === 0) {
               armed++;
-              announcements.push(formatBreakEven(trade));
+              events.push({ kind: 'breakEven', trade });
             }
           }
 
@@ -690,7 +699,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
           ) {
             advanced++;
             const total = Array.isArray(trade.targets) && trade.targets.length > 0 ? trade.targets.length : 1;
-            announcements.push(formatProgress(trade, outcome.targetsHit, total));
+            events.push({ kind: 'target', trade, targetsHit: outcome.targetsHit, total });
           }
         }
       }
@@ -832,7 +841,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       if (added > 0) {
         const isNew = new Set(addedIds);
         for (const row of admitted) {
-          if (isNew.has(row.id)) announcements.push(formatSignal(row));
+          if (isNew.has(row.id)) events.push({ kind: 'signal', row });
         }
       }
       perPair[symbol] = {
@@ -860,7 +869,17 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * stopped running: invisible, and indistinguishable from a market with no
    * setups. `notified` appears in the run log and in the scan response.
    */
-  const notified = await notify(announcements, env);
+  const notified = await notify(events.map(telegramTextOf).filter(Boolean), env);
+  /**
+   * Web Push, after Telegram and bounded by its own deadline.
+   *
+   * Second because Telegram is the channel of record and must not wait behind
+   * a push service having a bad day. Both are awaited - an un-awaited promise
+   * on Vercel is abandoned the moment the handler returns - and neither can
+   * throw, so the worst case is a run that reports a failed notifier and
+   * still writes its summary.
+   */
+  const pushed = await pushAll(events, env);
 
   const summary = {
     ok: errors.length < symbols.length,
@@ -888,6 +907,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     yahooParked: providerState.parked.yahoo ?? null,
     /** {sent, failed}. Both zero when no notifier is configured. */
     notified,
+    /** {subscribers, sent, failed, pruned}. Zeroed when VAPID is unset. */
+    pushed,
     detail: perPair,
   };
   await finishRun(runId, summary, env);

@@ -162,7 +162,7 @@ run('runScan end to end', () => {
   beforeEach(async () => {
     // settings too: a row written by one test is operator state that would
     // otherwise decide what the next one scans.
-    await pool.query('truncate signals, scanner_runs, settings restart identity');
+    await pool.query('truncate signals, scanner_runs, settings, push_subs restart identity');
     sent.length = 0;
     served = ['EURUSD%3DX'];
     realFetch = globalThis.fetch;
@@ -753,7 +753,7 @@ run('runScan end to end', () => {
      */
     it('lets the pullback trade MORE when the breakout is off, not less', async () => {
       const both = (await only({ breakout: true, pullback: true })).filter((t) => t === 'pullback').length;
-      await pool.query('truncate signals, scanner_runs restart identity');
+      await pool.query('truncate signals, scanner_runs, push_subs restart identity');
       const alone = (await only({ breakout: false, pullback: true })).filter((t) => t === 'pullback').length;
       expect(alone).toBeGreaterThanOrEqual(both);
     });
@@ -1121,7 +1121,7 @@ run('runScan end to end', () => {
       await runScan({ env, now: (candles[299].time + 10 * 3600) * 1000 });
       const rows = await recentSignals({ limit: 1000 }, env);
       const max = rows.reduce((a, r) => Math.max(a, Number(r.bar_time)), 0);
-      await pool.query('truncate signals, scanner_runs restart identity');
+      await pool.query('truncate signals, scanner_runs, push_subs restart identity');
       expect(max, 'the fixture must produce a signal to test the boundary').toBeGreaterThan(0);
       return max;
     };

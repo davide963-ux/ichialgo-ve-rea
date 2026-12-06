@@ -22,6 +22,7 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConnectionBanner } from '../components/ConnectionBanner';
+import { PushToggle } from '../components/PushToggle';
 import { ForexTable } from '../components/ForexTable';
 import { MarketStatus } from '../components/MarketStatus';
 import { MetricCard } from '../components/MetricCard';
@@ -108,6 +109,11 @@ export function Dashboard() {
       </div>
 
       <ConnectionBanner />
+
+      {/* Under the banner, above the numbers: it is an offer, not a control
+          people need to find twice. Renders nothing at all on a browser that
+          cannot do push or a deployment with no keys. */}
+      <PushToggle />
 
       <section className="metric-strip" aria-label="Scanner overview">
         <MetricCard label="Markets" value={symbols.length} hint={`${quoteCount} priced by ${provider}`} />

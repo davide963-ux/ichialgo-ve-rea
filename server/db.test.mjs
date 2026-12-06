@@ -78,7 +78,7 @@ run('db.mjs against PostgreSQL', () => {
   });
 
   beforeEach(async () => {
-    await pool.query('truncate signals, scanner_runs restart identity');
+    await pool.query('truncate signals, scanner_runs, push_subs restart identity');
   });
 
   const row = (over = {}) => ({

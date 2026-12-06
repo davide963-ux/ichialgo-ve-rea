@@ -23,6 +23,9 @@ const ROUTES = {
   // The bot webhook, so command handling behaves in dev as in production.
   '/api/telegram': () => import('../api/telegram.js'),
   '/api/scan': () => import('../api/scan.js'),
+  // Push subscribe/unsubscribe, so the notification toggle can be driven in a
+  // real browser locally instead of only against the deployed site.
+  '/api/push': () => import('../api/push.js'),
 };
 
 export function createHistoryApi() {

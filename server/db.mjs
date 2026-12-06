@@ -842,3 +842,120 @@ export async function finishRun(id, { ok, scanned, recorded, resolved, errors, d
       errors = ${errors}, detail = ${JSON.stringify(detail ?? {})}::jsonb
     where id = ${id}`;
 }
+
+/**
+ * Every push subscription, oldest first.
+ *
+ * The whole table, because a push has to reach every subscriber and there is
+ * no way to narrow it: there are no topics and no users. The send path bounds
+ * itself by time rather than by row count (see pushAll), so a large table
+ * makes a run slower, never wrong.
+ */
+export async function listPushSubs(env = process.env) {
+  const q = sql(env);
+  return q`select endpoint, p256dh, auth from push_subs order by created_at asc`;
+}
+
+/** How many subscriptions exist. Read before accepting a new one. */
+export async function countPushSubs(env = process.env) {
+  const q = sql(env);
+  const [row] = await q`select count(*)::int as n from push_subs`;
+  return row?.n ?? 0;
+}
+
+/**
+ * Remember a subscription, or refresh one already known.
+ *
+ * An upsert rather than an insert because a browser re-subscribes on its own
+ * schedule - after a permission change, a key rotation on the push service, or
+ * simply a new session - and will happily send the same endpoint again. The
+ * keys are overwritten because the browser may have re-generated them, and a
+ * row holding the OLD keys for a live endpoint would encrypt a payload the
+ * device cannot decrypt: a notification that silently never appears.
+ *
+ * `failures` resets, and `last_ok` deliberately does NOT: this is somebody
+ * asking to be subscribed, which is not evidence that the endpoint works.
+ */
+export async function savePushSub({ endpoint, p256dh, auth }, env = process.env) {
+  const q = sql(env);
+  await q`
+    insert into push_subs (endpoint, p256dh, auth)
+    values (${endpoint}, ${p256dh}, ${auth})
+    on conflict (endpoint) do update
+      set p256dh = excluded.p256dh,
+          auth = excluded.auth,
+          failures = 0`;
+}
+
+/**
+ * Forget subscriptions.
+ *
+ * Called from two places with the same meaning: a person switching
+ * notifications off, and the send path pruning an endpoint the push service
+ * has reported as permanently gone. Both are "this subscription no longer
+ * exists", so neither keeps a tombstone - the browser is free to subscribe
+ * again tomorrow and will get a new endpoint anyway.
+ */
+export async function deletePushSubs(endpoints, env = process.env) {
+  const list = (Array.isArray(endpoints) ? endpoints : [endpoints]).filter(Boolean);
+  if (list.length === 0) return 0;
+  const q = sql(env);
+  const rows = await q`delete from push_subs where endpoint = any(${list}) returning endpoint`;
+  return rows.length;
+}
+
+/**
+ * Record what a send round did to each subscription.
+ *
+ * Separated from the sending so the network work and the database work do not
+ * interleave: one statement per outcome at the end, rather than a write per
+ * subscriber mid-flight. On a 500-row table that is the difference between two
+ * queries and a thousand.
+ */
+export async function markPushResults({ ok = [], soft = [] }, env = process.env) {
+  const q = sql(env);
+  if (ok.length > 0) {
+    await q`update push_subs set last_ok = now(), failures = 0 where endpoint = any(${ok})`;
+  }
+  if (soft.length > 0) {
+    await q`update push_subs set failures = failures + 1 where endpoint = any(${soft})`;
+  }
+}
+
+/**
+ * Delete subscriptions that have never once worked and keep failing.
+ *
+ * This closes a hole in the pruner. `pushAll` deletes a row when the push
+ * service answers 404 or 410, but a subscription POSTed with a made-up
+ * hostname never gets an answer at all - it fails DNS, which has no status
+ * code and is therefore classified 'soft' and retried for ever. Without this,
+ * anybody could fill the table through the public subscribe endpoint and every
+ * future send would carry the weight.
+ *
+ * The condition is what makes it safe: `last_ok is null` means this endpoint
+ * has never accepted a single push, so a real device having a bad week is
+ * untouched however many times it fails. Only something that has never worked
+ * and has now failed `limit` rounds is removed.
+ */
+export async function prunePushJunk(limit = 10, env = process.env) {
+  const q = sql(env);
+  const rows = await q`
+    delete from push_subs
+    where last_ok is null and failures >= ${limit}
+    returning endpoint`;
+  return rows.length;
+}
+
+/**
+ * Whether this endpoint is already subscribed.
+ *
+ * A primary-key lookup, used on the full-table path in pushRoute so an
+ * existing subscriber refreshing its keys is never refused. Reading the whole
+ * table to answer this would mean a 20,000-row scan on exactly the request
+ * that is already under pressure.
+ */
+export async function pushSubExists(endpoint, env = process.env) {
+  const q = sql(env);
+  const [row] = await q`select 1 as hit from push_subs where endpoint = ${endpoint}`;
+  return row !== undefined;
+}
