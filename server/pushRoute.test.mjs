@@ -265,3 +265,47 @@ run('subscribe and unsubscribe', () => {
     });
   });
 });
+
+/**
+ * The admin's test notification.
+ *
+ * Its one real hazard is that it reaches EVERY subscriber - a subscription
+ * carries no identity, so there is no way to target one person. What is
+ * checked here is therefore that the message cannot be mistaken for a trade,
+ * and that it reports enough to tell the failure modes apart.
+ */
+describe('sendTestPush', () => {
+  it('refuses, rather than pretending, when push is not configured', async () => {
+    const { sendTestPush } = await import('./admin.mjs');
+    const out = await sendTestPush({ DATABASE_URL: 'x' });
+    expect(out.ok).toBe(false);
+    expect(out.error).toBe('PUSH_OFF');
+  });
+
+  it('is worded so it cannot be read as a signal', async () => {
+    const { formatPush } = await import('./push.mjs');
+    const out = formatPush({ kind: 'test', at: 1 });
+    expect(out.title.toLowerCase()).toContain('test');
+    expect(out.body.toLowerCase()).toContain('not a signal');
+    // None of the things that make a notification look tradeable.
+    expect(`${out.title} ${out.body}`).not.toMatch(/\bBUY\b|\bSELL\b|Entry|Stop|TP\d/);
+    expect(out.url).toBe('/');
+  });
+
+  /** Two tests in a row are two notifications, not one replacing the other. */
+  it('gives each test its own tag', async () => {
+    const { formatPush } = await import('./push.mjs');
+    expect(formatPush({ kind: 'test', at: 1 }).tag).not.toBe(formatPush({ kind: 'test', at: 2 }).tag);
+  });
+
+  /**
+   * The scanner must never emit it. It is a push-only kind, and Telegram has
+   * no formatter for it - if it ever reached the scanner's event list, the
+   * group would get nothing while every phone got a test.
+   */
+  it('is not an event the scanner can emit', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./scanner.mjs', import.meta.url), 'utf8');
+    expect(src).not.toMatch(/events\.push\(\{\s*kind:\s*'test'/);
+  });
+});

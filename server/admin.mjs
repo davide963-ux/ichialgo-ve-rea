@@ -28,10 +28,11 @@
  * 'sl' on such a row would put a number in the table that the rule itself
  * could never produce.
  */
-import { closeTrade, getSetting, openTrades, putSetting } from './db.mjs';
+import { closeTrade, countPushSubs, getSetting, openTrades, putSetting } from './db.mjs';
 import { ENTRIES_KEY, readEntries, validateEntries } from './settings.mjs';
 import { formatResolution, notify } from './notify.mjs';
 import { pipsOf } from './strategy.bundle.mjs';
+import { pushAll, pushConfig } from './push.mjs';
 
 /**
  * Read which entries are switched on.
@@ -64,6 +65,42 @@ export async function setEntrySwitches(input, env = process.env) {
   return { ok: true, entries };
 }
 
+
+/**
+ * Whether push is configured, and how many devices are subscribed.
+ *
+ * The count is the useful half. "Is push working?" and "is anybody actually
+ * subscribed?" are different questions, and before this the answer to the
+ * second lived only in the database - so a notifier reaching nobody looked
+ * exactly like a notifier that was broken.
+ */
+export async function pushStatus(env = process.env) {
+  const cfg = pushConfig(env);
+  if (!cfg.enabled) return { ok: true, enabled: false, subscribers: 0 };
+  return { ok: true, enabled: true, subscribers: await countPushSubs(env) };
+}
+
+/**
+ * Send a test notification.
+ *
+ * IT GOES TO EVERY SUBSCRIBER. There is no way to push to one person - a
+ * subscription carries no identity, by design (see db/migrations/0015) - so
+ * the message is worded as an unmistakable test rather than as a realistic
+ * signal. Being able to fire a convincing fake trade at a live audience from
+ * one button is not a capability worth having.
+ *
+ * It returns the full send summary rather than just ok/not: "sent 0, failed 0,
+ * subscribers 0" and "sent 0, failed 3" are completely different problems, and
+ * collapsing them into "did not work" is how an afternoon gets lost.
+ */
+export async function sendTestPush(env = process.env) {
+  const cfg = pushConfig(env);
+  if (!cfg.enabled) {
+    return { ok: false, error: 'PUSH_OFF', errorMessage: 'Push is not configured on this deployment.' };
+  }
+  const result = await pushAll([{ kind: 'test', at: Date.now() }], env);
+  return { ok: true, result };
+}
 
 /**
  * Outcomes a human may record. 'open' is not one: that is not a close.

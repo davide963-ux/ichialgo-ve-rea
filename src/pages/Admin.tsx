@@ -34,6 +34,7 @@ import { ADMIN } from '../config/seo';
 import { useSeo } from '../hooks/useSeo';
 import { Simulator } from '../components/Simulator';
 import { EntrySwitches } from '../components/EntrySwitches';
+import { PushAdmin } from '../components/PushAdmin';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
 
@@ -160,6 +161,7 @@ export function Admin() {
             }}
           />
           <EntrySwitches token={token} />
+          <PushAdmin token={token} />
           <ResultsImage signals={history.signals} />
           <Simulator signals={history.signals} />
         </>

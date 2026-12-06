@@ -170,6 +170,25 @@ export function formatPush(event) {
     };
   }
 
+  /**
+   * A test notification, sent from the admin page.
+   *
+   * PUSH-ONLY, and the one event kind the scanner never emits - it exists so
+   * somebody can answer "is push actually working?" without waiting for a
+   * trade. It is worded so that it is unmistakably a test even if it reaches
+   * every subscriber, because it does: there is no way to push to one person,
+   * and a realistic-looking fake signal going out to a live audience is not a
+   * mistake worth being able to make.
+   */
+  if (event.kind === 'test') {
+    return {
+      title: '\u{1F514} Ichialgo \u2014 test notification',
+      body: 'Push is working. This is not a signal.',
+      tag: `test:${event.at ?? Date.now()}`,
+      url: '/',
+    };
+  }
+
   if (event.kind === 'resolution') {
     const t = event.trade;
     const result = String(event.outcome.result);
