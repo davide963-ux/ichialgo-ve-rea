@@ -6,10 +6,13 @@
  * `rel` policy, which is a security property rather than a style choice.
  */
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+/**
+ * The component's own source, through Vite's `?raw` rather than node:fs:
+ * this file is compiled by the browser tsconfig, which has no node types,
+ * and `seo.test.ts` reads App.tsx the same way for the same reason.
+ */
+import source from './SocialLinks.tsx?raw';
 import { SOCIALS } from './SocialLinks';
-
-const source = readFileSync(new URL('./SocialLinks.tsx', import.meta.url), 'utf8');
 
 describe('SOCIALS', () => {
   it('has the three accounts', () => {
