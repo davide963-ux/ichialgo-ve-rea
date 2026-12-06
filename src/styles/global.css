@@ -2375,3 +2375,59 @@ i.sim-full {
     width: 100%;
   }
 }
+
+/* ═════════════════════ Social links ═════════════════════ */
+
+/*
+ * Muted at rest, mint on hover — the same two states every other quiet
+ * control on the site uses. The icons inherit `currentColor`, so the
+ * palette drives them and there is no colour literal here to drift from
+ * the tokens above.
+ */
+.socials {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.social {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.social:hover,
+.social:focus-visible {
+  color: var(--mint);
+  border-color: var(--line-strong);
+  background: var(--mint-soft);
+}
+
+/* Keyboard users get the same ring the rest of the site uses, not the
+   browser's default outline on a circle. */
+.social:focus-visible {
+  outline: 2px solid var(--mint-glow);
+  outline-offset: 2px;
+}
+
+.social svg {
+  display: block;
+}
+
+/* The footer is a row of text; the icons sit at its end without stretching
+   the line height. */
+.footer .socials {
+  margin-left: auto;
+}
+
+@media (max-width: 640px) {
+  .footer .socials {
+    margin-left: 0;
+  }
+}

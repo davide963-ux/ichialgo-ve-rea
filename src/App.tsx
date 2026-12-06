@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
 import { InstallPrompt } from './components/InstallPrompt';
+import { SocialLinks } from './components/SocialLinks';
 import { DEFAULT_TIMEFRAME, isTimeframe } from './config/timeframes';
 import { useMarketDataConnection } from './hooks/useMarketData';
 import { useStrategyEngine } from './hooks/useSignals';
@@ -46,6 +47,7 @@ function Footer() {
       <div className="footer-inner">
         <span>Ichialgo: live Forex market data + the Ichimoku system.</span>
         <span>Data: {provider}. Charts by TradingView Lightweight Charts.</span>
+        <SocialLinks />
       </div>
     </footer>
   );
