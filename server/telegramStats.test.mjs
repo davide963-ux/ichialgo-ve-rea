@@ -183,15 +183,27 @@ run('period stats through the bot', () => {
     expect(t).toContain('Pips: +20.0');
   });
 
-  it('a week is the day plus the six before it', async () => {
-    await trade('today', { result: 'tp1', pips: 20, exitAt: midnight + 3600 });
-    await trade('six-days-back', { result: 'tp1', pips: 10, exitAt: midnight - 6 * DAY + 3600 });
-    await trade('seven-days-back', { result: 'tp3', pips: 99, exitAt: midnight - 7 * DAY + 3600 });
+  /**
+   * NOW is Wednesday 2 Dec 2026, so "this week" is Monday the 30th through
+   * the end of Wednesday — three days, not the last seven.
+   *
+   * What this replaced asserted the opposite: that a trade six days back
+   * counted. Asked on a Wednesday that reached into the previous week,
+   * which is not what anybody means by the weekly stats.
+   */
+  it('a week is the calendar week so far, not the last seven days', async () => {
+    await trade('today-wed', { result: 'tp1', pips: 20, exitAt: midnight + 3600 });
+    await trade('monday', { result: 'tp1', pips: 10, exitAt: midnight - 2 * DAY + 3600 });
+    await trade('sunday-last-week', { result: 'tp3', pips: 99, exitAt: midnight - 3 * DAY + 3600 });
+    await trade('six-days-back', { result: 'tp3', pips: 77, exitAt: midnight - 6 * DAY + 3600 });
 
     const t = (await answer('/stats_weekly', { env, now: NOW })).text;
     expect(t).toContain('WEEKLY STATS');
+    // Monday and Wednesday only: the Sunday before is a different week.
     expect(t).toContain('Trades: 2');
-    expect(t).toContain('Pips: +30.0'); // the 99 is outside the window
+    expect(t).toContain('Pips: +30.0');
+    expect(t).not.toContain('99');
+    expect(t).not.toContain('77');
   });
 
   it('counts an expired trade without inventing pips for it', async () => {

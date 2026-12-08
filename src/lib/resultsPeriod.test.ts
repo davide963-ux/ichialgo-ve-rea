@@ -40,10 +40,53 @@ describe('periodRange', () => {
     expect(to).toBe(midnight + DAY);
   });
 
-  it('a week is the anchor day plus the six before it', () => {
+  /**
+   * The bug this replaced: the window was the last seven days, so asked on
+   * a Tuesday it answered with last Tuesday to this Tuesday. Nobody means
+   * that by "this week".
+   */
+  it('a week starts on the Monday of the anchor\'s own week', () => {
+    // Anchored on a Wednesday: Monday through the end of Wednesday.
+    const wed = new Date(2026, 11, 9, 12, 0, 0).getTime(); // Wed 9 Dec 2026
+    const monMidnight = localMidnight(new Date(2026, 11, 7, 0, 0, 0).getTime());
+    const { from, to } = periodRange('week', wed);
+    expect(from).toBe(monMidnight);
+    expect(to).toBe(localMidnight(wed) + DAY);
+    expect((to - from) / DAY).toBe(3);
+  });
+
+  it('a week anchored on its own Monday is one day', () => {
     const { from, to } = periodRange('week', MON);
+    expect(from).toBe(midnight);
     expect(to).toBe(midnight + DAY);
-    expect(from).toBe(midnight - 6 * DAY);
+  });
+
+  /** Sunday is the END of the week here, not the start of the next one. */
+  it('a week anchored on Sunday is the full Monday-to-Sunday seven days', () => {
+    const sun = new Date(2026, 11, 13, 12, 0, 0).getTime(); // Sun 13 Dec 2026
+    const { from, to } = periodRange('week', sun);
+    expect(from).toBe(localMidnight(new Date(2026, 11, 7, 0, 0, 0).getTime()));
+    expect((to - from) / DAY).toBe(7);
+  });
+
+  /** Every day of one week must agree on where that week began. */
+  it('gives the same Monday for every day of the same week', () => {
+    const mondays = new Set(
+      [7, 8, 9, 10, 11, 12, 13].map(
+        (d) => periodRange('week', new Date(2026, 11, d, 15, 30, 0).getTime()).from,
+      ),
+    );
+    expect(mondays.size).toBe(1);
+  });
+
+  /** It must not run on into the week before. */
+  it('never reaches back past its own Monday', () => {
+    for (let d = 7; d <= 13; d++) {
+      const at = new Date(2026, 11, d, 23, 59, 0).getTime();
+      const { from, to } = periodRange('week', at);
+      expect(to - from, `Dec ${d}`).toBeLessThanOrEqual(7 * DAY);
+      expect(new Date(from * 1000).getDay(), `Dec ${d}`).toBe(1); // Monday
+    }
   });
 
   /**
@@ -193,8 +236,15 @@ describe('periodLabel', () => {
 
   it('spans the dates for a week', () => {
     // Locale-agnostic: the order of day and month is the runtime's business.
+    const label = periodLabel('week', new Date(2026, 11, 9, 12, 0, 0).getTime());
+    for (const part of ['7', '9', '2026']) expect(label).toContain(part);
+  });
+
+  /** "8 – 8 Dec 2026" reads like a mistake, so it collapses. */
+  it('shows a single date for a week that is only its Monday', () => {
     const label = periodLabel('week', MON);
-    for (const part of ['24', '30', '2026']) expect(label).toContain(part);
+    expect(label).not.toContain('–');
+    expect(label).toContain('30');
   });
 });
 

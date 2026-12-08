@@ -25,15 +25,30 @@ export function localMidnight(atMs: number): number {
  * the morning after, and a window that always ended "now" could not express
  * yesterday.
  *
- * A week is the anchor day plus the six before it, so "week ending Sunday"
- * is Monday-to-Sunday rather than an arbitrary seven days back from a clock.
+ * A WEEK IS THE CALENDAR WEEK THE ANCHOR FALLS IN, NOT THE LAST SEVEN DAYS
+ * ────────────────────────────────────────────────────────────────────────
+ * It runs from Monday of that week to the end of the anchor day. This used
+ * to be "the anchor day plus the six before it", which only produces a
+ * calendar week when the anchor happens to be a Sunday — asked on a
+ * Tuesday it answered with last Tuesday to this Tuesday, which is not a
+ * week anybody means. The doc comment already claimed Monday-to-Sunday;
+ * the code now does it.
+ *
+ * Early in the week the window is deliberately short: asked on Tuesday it
+ * covers Monday and Tuesday. "This week so far" is the honest answer, and
+ * padding it with days that have not happened would only dilute the
+ * numbers it reports.
  */
 export function periodRange(period: Period, anchorMs: number): { from: number; to: number } {
   const to = localMidnight(anchorMs) + 86_400;
   if (period === 'day') return { from: to - 86_400, to };
   const start = new Date(anchorMs);
   start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - 6);
+  // getDay() is 0 on Sunday; weeks here start on Monday, so Sunday is 6.
+  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  // Re-normalised because stepping back across a DST boundary can land an
+  // hour either side of midnight, which would move `from` into another day.
+  start.setHours(0, 0, 0, 0);
   return { from: Math.floor(start.getTime() / 1000), to };
 }
 
@@ -294,7 +309,12 @@ function labelFor(s: StoredSignal): string {
   return hit > 0 ? `TP${hit} RUNNING` : 'RUNNING';
 }
 
-/** "Mon 30 Nov 2026" for a day, "24 – 30 Nov 2026" for a week. */
+/**
+ * "Mon 30 Nov 2026" for a day, "7 – 8 Dec 2026" for a week.
+ *
+ * A week asked for on its own Monday is one day long, and "8 – 8 Dec 2026"
+ * reads like a mistake, so that case collapses to the single date.
+ */
 export function periodLabel(period: Period, anchorMs: number): string {
   const end = new Date(localMidnight(anchorMs) * 1000);
   if (period === 'day') {
@@ -302,6 +322,8 @@ export function periodLabel(period: Period, anchorMs: number): string {
   }
   const { from } = periodRange('week', anchorMs);
   const start = new Date(from * 1000);
+  const right_ = { day: 'numeric', month: 'short', year: 'numeric' } as const;
+  if (start.getTime() === end.getTime()) return end.toLocaleDateString(undefined, right_);
   const sameMonth = start.getMonth() === end.getMonth();
   const left = start.toLocaleDateString(undefined, sameMonth ? { day: 'numeric' } : { day: 'numeric', month: 'short' });
   const right = end.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
