@@ -23,7 +23,7 @@
  */
 import { isConfigured } from '../server/db.mjs';
 import { bearerOf, secretsMatch } from '../server/scanAuth.mjs';
-import { closeByHand, pushStatus, readEntrySwitches, sendTestPush, setEntrySwitches } from '../server/admin.mjs';
+import { backtest, closeByHand, pushStatus, readEntrySwitches, sendTestPush, setEntrySwitches } from '../server/admin.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -97,13 +97,18 @@ export default async function handler(req, res) {
       const out = await sendTestPush(process.env);
       return send(res, out.ok ? 200 : 400, out);
     }
+    if (body?.action === 'backtest') {
+      const out = await backtest(body.entries, process.env);
+      return send(res, out.ok ? 200 : 400, out);
+    }
     if (body?.action === 'setEntries') {
       const out = await setEntrySwitches(body.entries, process.env);
       return send(res, out.ok ? 200 : 400, out);
     }
     return send(res, 400, {
       error: 'UNKNOWN_ACTION',
-      errorMessage: "action must be 'close', 'entries', 'setEntries', 'pushStatus' or 'testPush'.",
+      errorMessage:
+        "action must be 'close', 'entries', 'setEntries', 'pushStatus', 'testPush' or 'backtest'.",
     });
   } catch (err) {
     return send(res, 500, { error: 'ADMIN_FAILED', errorMessage: err?.message || String(err) });

@@ -33,6 +33,7 @@ import { ENTRIES_KEY, readEntries, validateEntries } from './settings.mjs';
 import { formatResolution, notify } from './notify.mjs';
 import { pipsOf } from './strategy.bundle.mjs';
 import { pushAll, pushConfig } from './push.mjs';
+import { runBacktest } from './backtest.mjs';
 
 /**
  * Read which entries are switched on.
@@ -100,6 +101,27 @@ export async function sendTestPush(env = process.env) {
   }
   const result = await pushAll([{ kind: 'test', at: Date.now() }], env);
   return { ok: true, result };
+}
+
+/**
+ * Replay the strategy over the last two months with the given entries on.
+ *
+ * Admin-only and deliberately so: it makes six Twelve Data requests for
+ * thousands of bars each, and the keys it spends are the ones the live
+ * scanner needs. The entries are validated through the SAME function the
+ * live switches use, so a backtest cannot be run on a configuration the
+ * system would refuse to trade.
+ */
+export async function backtest(input, env = process.env) {
+  const entries = validateEntries(input);
+  if (entries === null) {
+    return {
+      ok: false,
+      error: 'BAD_ENTRIES',
+      errorMessage: 'At least one entry must be on, or there is nothing to test.',
+    };
+  }
+  return { ok: true, result: await runBacktest({ entries, env }) };
 }
 
 /**

@@ -220,9 +220,15 @@ async function fetchFromYahoo(symbol, timeframe, base, signal) {
  * `parseTdSeries` throws on those too — a 429 on key #1 must move to key #2,
  * not be read as "no candles".
  */
-async function fetchFromTwelveData(symbol, timeframe, td, signal) {
+/**
+ * `bars` is a parameter rather than always CANDLE_COUNT because the backtest
+ * needs months of history where a scan needs 300. The key failover and the
+ * parsing are shared deliberately: a backtest that fetched its candles its
+ * own way would be measuring a different feed than the one that trades.
+ */
+export async function fetchFromTwelveData(symbol, timeframe, td, signal, bars = CANDLE_COUNT) {
   if (td.keys.length === 0) throw new Error('no Twelve Data API key configured');
-  const qs = tdSeriesQuery(symbol, timeframe, CANDLE_COUNT);
+  const qs = tdSeriesQuery(symbol, timeframe, bars);
   let last;
   for (const key of td.keys) {
     try {

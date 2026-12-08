@@ -2431,3 +2431,70 @@ i.sim-full {
     margin-left: 0;
   }
 }
+
+/* ═════════════════════ Backtest panel ═════════════════════ */
+
+.bt-runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.bt-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+  margin-bottom: 14px;
+}
+
+.bt-table th {
+  text-align: right;
+  padding: 6px 8px;
+  color: var(--muted);
+  font-weight: 600;
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  border-bottom: 1px solid var(--line);
+}
+
+.bt-table th:first-child,
+.bt-table td:first-child {
+  text-align: left;
+}
+
+.bt-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+}
+
+/* Figures line up for comparison, which is the whole point of the table. */
+.bt-table td.num {
+  text-align: right;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.bt-table td.pos {
+  color: var(--mint);
+}
+.bt-table td.neg {
+  color: var(--red);
+}
+
+@media (max-width: 480px) {
+  .bt-runs .btn,
+  .bt-runs .btn-ghost {
+    flex: 1 1 100%;
+  }
+  .bt-table {
+    font-size: var(--fs-xs);
+  }
+  .bt-table td,
+  .bt-table th {
+    padding: 6px 4px;
+  }
+}
