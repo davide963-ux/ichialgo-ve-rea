@@ -8,7 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { periodLabel } from './strategy.bundle.mjs';
-import { COMMANDS, dayAnchor, formatStats, handleUpdate, imageUrl, parseCommand } from './telegramBot.mjs';
+import { COMMANDS, dayAnchor, formatStats, handleUpdate, imageStamp, imageUrl, parseCommand } from './telegramBot.mjs';
 
 describe('parseCommand', () => {
   it('takes the two commands, bare', () => {
@@ -294,5 +294,60 @@ describe('handleUpdate posting the results image', () => {
     expect(calls[0].kind).toBe('text');
     expect(calls[0].body.text).toContain('2026-13-45');
     expect(calls[0].body.text).not.toContain('DAILY STATS');
+  });
+});
+
+/**
+ * The image Telegram actually shows.
+ *
+ * Telegram caches a photo by URL and reuses it for ever — it does not
+ * re-fetch and it ignores Cache-Control. So the caption would update while
+ * the picture stayed on the first numbers ever drawn for that date.
+ */
+describe('the photo URL changes when the numbers do', () => {
+  const base = { trades: 18, wins: 3, totalPips: -109.9, points: [1, 2, 3], byPair: { 'EUR/USD': 1 } };
+
+  it('is stable for identical figures, so an unchanged image stays cached', () => {
+    expect(imageStamp(base)).toBe(imageStamp({ ...base }));
+  });
+
+  it('changes when a trade closes', () => {
+    expect(imageStamp({ ...base, trades: 19 })).not.toBe(imageStamp(base));
+  });
+
+  it('changes when the pips move', () => {
+    expect(imageStamp({ ...base, totalPips: -108.4 })).not.toBe(imageStamp(base));
+  });
+
+  it('changes when a win lands', () => {
+    expect(imageStamp({ ...base, wins: 4 })).not.toBe(imageStamp(base));
+  });
+
+  it('changes when a pair\'s row changes', () => {
+    expect(imageStamp({ ...base, byPair: { 'EUR/USD': 2 } })).not.toBe(imageStamp(base));
+  });
+
+  it('survives an empty period without throwing', () => {
+    expect(typeof imageStamp({})).toBe('string');
+    expect(typeof imageStamp(undefined)).toBe('string');
+  });
+
+  it('puts the fingerprint in the query string', () => {
+    const url = imageUrl('week', Date.UTC(2026, 11, 8, 12), {}, 'abc123');
+    expect(url).toContain('period=week');
+    expect(url).toContain('on=2026-12-08');
+    expect(url).toContain('&v=abc123');
+  });
+
+  it('omits it when there is nothing to fingerprint', () => {
+    expect(imageUrl('day', Date.UTC(2026, 11, 8, 12), {})).not.toContain('&v=');
+  });
+
+  /** The whole point: two different results must not share a URL. */
+  it('gives the same period two different URLs once the data moves', async () => {
+    const at = Date.UTC(2026, 11, 8, 12);
+    expect(imageUrl('week', at, {}, imageStamp(base))).not.toBe(
+      imageUrl('week', at, {}, imageStamp({ ...base, trades: 19 })),
+    );
   });
 });

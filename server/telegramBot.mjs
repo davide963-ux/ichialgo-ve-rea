@@ -104,10 +104,41 @@ export function dayAnchor(on) {
  * production's. Square because a chat shows it almost whole on a phone,
  * where portrait is cropped to a strip.
  */
-export function imageUrl(period, anchor, env = process.env) {
+/**
+ * A short fingerprint of what the image will show.
+ *
+ * Telegram caches a photo by its URL and reuses it for ever — it does not
+ * re-fetch and it does not honour Cache-Control. So an URL that depends only
+ * on the date serves the FIRST picture ever drawn for that date, however
+ * many trades close afterwards: the caption updates and the image does not,
+ * which is exactly the bug.
+ *
+ * Keying the URL on the numbers instead means the URL changes the moment the
+ * numbers do, so Telegram fetches a new photo; and when nothing has changed
+ * the URL is identical and its cache is still used. FNV-1a over the figures
+ * the image draws — short, stable, and no dependency.
+ */
+export function imageStamp(result) {
+  const seed = JSON.stringify([
+    result?.trades ?? 0,
+    result?.wins ?? 0,
+    result?.totalPips ?? 0,
+    Array.isArray(result?.points) ? result.points.length : 0,
+    result?.byPair ?? null,
+  ]);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+export function imageUrl(period, anchor, env = process.env, stamp = null) {
   const base = String(env.SITE_URL ?? 'https://www.ichialgo.world').replace(/\/$/, '');
   const on = new Date(anchor).toISOString().slice(0, 10);
-  return `${base}/api/results?period=${period}&on=${on}&format=square`;
+  const v = stamp ? `&v=${encodeURIComponent(stamp)}` : '';
+  return `${base}/api/results?period=${period}&on=${on}&format=square${v}`;
 }
 
 /**
@@ -175,7 +206,9 @@ export async function answer(
   const result = buildPeriod(rows, { period, anchor: at });
   return {
     text: formatStats(period, result, periodLabel(period, at)),
-    photo: imageUrl(period, at, env),
+    // Same `result` the caption is built from, so the picture and the text
+    // can never describe different numbers.
+    photo: imageUrl(period, at, env, imageStamp(result)),
   };
 }
 

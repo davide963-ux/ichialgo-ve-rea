@@ -17,7 +17,7 @@
  * is allowed to be slow — and leaves a link that can be pasted anywhere
  * else an image is wanted.
  */
-import { buildPeriod, localMidnight, periodLabel, periodRange, SIZES } from '../server/strategy.bundle.mjs';
+import { buildPeriod, periodLabel, periodRange, SIZES } from '../server/strategy.bundle.mjs';
 import { isConfigured, periodRows } from '../server/db.mjs';
 import { renderResultsPng } from '../server/resultsRender.mjs';
 
@@ -96,7 +96,17 @@ export default async function handler(req, res) {
      * side too, which is why the date belongs in the query string rather
      * than being implied by "now".
      */
-    const over = localMidnight(anchor) + (period === 'day' ? 86_400 : 86_400) < Date.now() / 1000;
+    /**
+     * A period that has ended never changes and is cached hard; one still
+     * running is cached briefly. `to` comes from periodRange, so a week
+     * anchored mid-week is correctly still open — the old line used a flat
+     * 24 hours for both and called a running week finished.
+     *
+     * The URL carries a `v` fingerprint of the figures when the bot builds
+     * it, which is what actually defeats Telegram's own cache; this header
+     * only governs ordinary HTTP callers.
+     */
+    const over = to < Date.now() / 1000;
     res.setHeader('Cache-Control', over ? 'public, max-age=86400' : 'public, max-age=60');
     res.end(png);
   } catch (err) {

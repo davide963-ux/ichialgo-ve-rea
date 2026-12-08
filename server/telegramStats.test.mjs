@@ -206,6 +206,31 @@ run('period stats through the bot', () => {
     expect(t).not.toContain('77');
   });
 
+  /**
+   * The bug this closes: the caption updated and the picture did not.
+   * Telegram caches a photo by URL for ever, so the URL has to move when
+   * the numbers move.
+   */
+  it('gives the photo a new URL once another trade closes', async () => {
+    await trade('first', { result: 'tp1', pips: 20, exitAt: midnight + 3600 });
+    const before = (await answer('/stats_daily', { env, now: NOW })).photo;
+    expect(before).toMatch(/&v=/);
+
+    await trade('second', { result: 'sl', pips: -22, exitAt: midnight + 7200 });
+    const after = (await answer('/stats_daily', { env, now: NOW })).photo;
+
+    expect(after).not.toBe(before);
+    // Same day, same period: only the fingerprint moved.
+    expect(after.replace(/&v=.*$/, '')).toBe(before.replace(/&v=.*$/, ''));
+  });
+
+  it('keeps the same photo URL when nothing has changed', async () => {
+    await trade('only', { result: 'tp1', pips: 20, exitAt: midnight + 3600 });
+    const a = (await answer('/stats_daily', { env, now: NOW })).photo;
+    const b = (await answer('/stats_daily', { env, now: NOW })).photo;
+    expect(a).toBe(b);
+  });
+
   it('counts an expired trade without inventing pips for it', async () => {
     // It happened and was not measured, which is not the same as it not
     // having happened — so it is in the count and out of the total.
