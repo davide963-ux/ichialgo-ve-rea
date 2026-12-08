@@ -20,9 +20,13 @@
  * Closed by default: with no ADMIN_TOKEN configured the endpoint refuses
  * everything, so a deployment that has not been set up cannot be driven by
  * whoever finds it first.
+ *
+ * Attempts are rate limited and the token has a minimum length — see
+ * server/adminAuth.mjs, including why a correct token is never locked out.
  */
 import { isConfigured } from '../server/db.mjs';
-import { bearerOf, secretsMatch } from '../server/scanAuth.mjs';
+import { bearerOf } from '../server/scanAuth.mjs';
+import { authoriseAdmin } from '../server/adminAuth.mjs';
 import { backtest, closeByHand, pushStatus, readEntrySwitches, sendTestPush, setEntrySwitches } from '../server/admin.mjs';
 
 export const config = { api: { bodyParser: false } };
@@ -59,14 +63,14 @@ export default async function handler(req, res) {
     return send(res, 405, { error: 'METHOD_NOT_ALLOWED', errorMessage: 'POST only.' });
   }
 
-  const expected = process.env.ADMIN_TOKEN?.trim();
-  const offered = bearerOf(req.headers);
-  if (!expected || !offered || !secretsMatch(offered, expected)) {
-    // Deliberately one message for every reason: an unauthenticated caller
-    // learns nothing about whether the endpoint is even configured.
-    console.warn('/api/admin refused');
-    return send(res, 401, { error: 'UNAUTHORIZED', errorMessage: 'Not authorised.' });
-  }
+  /**
+   * Token, token length and attempt rate, all behind one call. The logic
+   * lives in server/ because api/ is not covered by the test suite — Vercel
+   * treats these files as entry points and nothing imports them, so auth
+   * written here would be auth nobody checked.
+   */
+  const allowed = await authoriseAdmin(req.headers, bearerOf(req.headers), process.env);
+  if (!allowed.ok) return send(res, allowed.status, allowed.body);
 
   if (!isConfigured()) {
     return send(res, 503, { error: 'NOT_CONFIGURED', errorMessage: 'DATABASE_URL is not set.' });
