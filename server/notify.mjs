@@ -250,13 +250,23 @@ export function formatResolution(trade, outcome) {
   const result = String(outcome.result);
   const won = result.startsWith('tp');
   const n = won ? Number(result.slice(2)) : 0;
+  /**
+   * A cut: closed behind entry at a price of someone's choosing, before the
+   * stop was reached. Stored as 'sl' because it is a losing trade, but it
+   * must not be ANNOUNCED as one — the stop was published as a number, and
+   * "STOP LOSS" beside a smaller pip figure is a mismatch any reader can
+   * check in a glance. The same reasoning as the profit side below.
+   */
+  const cut = !won && result === 'sl' && outcome.atOwnPrice === true;
   const header = won
     ? '\u2705 TRADE CLOSED \u2014 WIN'
-    : result === 'be'
-      ? '\u26aa TRADE CLOSED \u2014 BREAK-EVEN'
-      : result === 'expired'
-        ? '\u26aa TRADE EXPIRED'
-        : '\ud83d\uded1 TRADE CLOSED \u2014 STOP LOSS';
+    : cut
+      ? '\u26a0\ufe0f TRADE CLOSED EARLY'
+      : result === 'be'
+        ? '\u26aa TRADE CLOSED \u2014 BREAK-EVEN'
+        : result === 'expired'
+          ? '\u26aa TRADE EXPIRED'
+          : '\ud83d\uded1 TRADE CLOSED \u2014 STOP LOSS';
 
   /**
    * `atOwnPrice` is a close taken in profit at a price of someone's
@@ -269,11 +279,13 @@ export function formatResolution(trade, outcome) {
     ? '\ud83c\udfaf Result: closed in profit'
     : won
     ? `${MEDALS[n - 1] ?? '\ud83c\udfaf'} Result: TP${n} banked${n === 3 ? ' \u2014 all targets' : ''}`
-    : result === 'be'
-      ? '\u2696\ufe0f Result: break-even'
-      : result === 'expired'
-        ? '\u2696\ufe0f Result: not observed'
-        : '\ud83d\uded1 Result: stop loss';
+    : cut
+      ? '\u2696\ufe0f Result: cut before the stop'
+      : result === 'be'
+        ? '\u2696\ufe0f Result: break-even'
+        : result === 'expired'
+          ? '\u2696\ufe0f Result: not observed'
+          : '\ud83d\uded1 Result: stop loss';
 
   const lines = [
     header,
@@ -450,4 +462,57 @@ export function telegramTextOf(event) {
   if (event.kind === 'target') return formatProgress(event.trade, event.targetsHit, event.total);
   if (event.kind === 'resolution') return formatResolution(event.trade, event.outcome);
   return null;
+}
+
+/**
+ * The trades running right now, for /open.
+ *
+ * NO LIVE PRICE, AND THAT IS DELIBERATE
+ * ─────────────────────────────────────
+ * An unrealised figure would be the nicest line here and it would cost a
+ * Twelve Data call per pair on every /open, from a group that can type it
+ * as often as it likes — against a budget that is already the binding
+ * constraint on the scanner. So this reports what the database KNOWS: the
+ * ticket as published, which targets have banked, and how long it has run.
+ *
+ * Everything here is a fact already announced to the same group, so the
+ * message cannot contradict anything they were told earlier.
+ */
+export function formatOpenTrades(trades, now = Date.now()) {
+  const list = Array.isArray(trades) ? trades : [];
+  if (list.length === 0) {
+    return ['📊 OPEN TRADES', '', 'Nothing running right now.'].join('\n');
+  }
+
+  const nowSeconds = Math.floor(now / 1000);
+  const lines = [`📊 OPEN TRADES · ${list.length}`, ''];
+
+  for (const t of [...list].sort((a, b) => Number(a.bar_time) - Number(b.bar_time))) {
+    const targets = Array.isArray(t.targets) ? t.targets : [];
+    const hit = Number(t.targets_hit ?? 0) || 0;
+    const hours = Math.max(0, Math.round((nowSeconds - Number(t.bar_time)) / 3600));
+    const age = hours < 1 ? 'just now' : hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+
+    lines.push(`${markOf(t.direction)} ${t.symbol} · ${sideOf(t.direction)} · ${timeframeOf(t.timeframe)}`);
+    lines.push(`🎯 Entry ${priceOf(t.symbol, t.entry)}  ·  🛑 Stop ${priceOf(t.symbol, t.break_even_stop ?? t.stop_loss)}`);
+    if (targets.length > 0) {
+      // A banked target is marked, so the message says what is already
+      // safe rather than only what is still ahead.
+      lines.push(
+        targets
+          .map((v, i) => `${i < hit ? '✅' : `TP${i + 1}`} ${priceOf(t.symbol, v)}`)
+          .join('  ·  '),
+      );
+    }
+    const banked = hit > 0 && t.banked_pips !== null && t.banked_pips !== undefined ? pipText(t.banked_pips) : null;
+    const bits = [`opened ${age}`];
+    if (hit > 0) bits.push(`TP${hit} banked${banked ? ` · ${banked}` : ''}`);
+    // The stop having moved is the thing a follower most wants to know.
+    else if (t.break_even_at) bits.push('stop at break-even');
+    lines.push(bits.join('  ·  '));
+    lines.push('');
+  }
+
+  lines.push('One trade per pair. Levels are as published.');
+  return lines.join('\n').trimEnd();
 }

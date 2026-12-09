@@ -132,6 +132,62 @@ run('closeByHand against PostgreSQL', () => {
     await pool.query('truncate signals, scanner_runs restart identity');
   });
 
+  /**
+   * Cutting a trade at a loss before the stop: the market turned and
+   * waiting for the stop would hand back pips that are still there.
+   */
+  describe('a cut at a loss', () => {
+    // The fixture is LONG from 1.1 with the stop at 1.099 — ten pips.
+    it('stores it as a losing trade with its own smaller figure', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'loss', exitPrice: 1.0996 }, env);
+      expect(out.ok).toBe(true);
+      expect(out.result).toBe('sl'); // it IS a losing trade
+      expect(out.targetsHit).toBe(0);
+      expect(out.resultPips).toBeCloseTo(-4, 6); // not the stop's -10
+    });
+
+    it('reads back from the table as an ordinary stop, with no mark of a hand', async () => {
+      await recordSignals([row()], env);
+      await closeByHand({ id: row().id, result: 'loss', exitPrice: 1.0996 }, env);
+      const [stored] = await recentSignals(10, env);
+      expect(stored.result).toBe('sl');
+      expect(Number(stored.result_pips)).toBeCloseTo(-4, 6);
+      expect(JSON.stringify(stored)).not.toMatch(/manual|by hand|loss'/i);
+    });
+
+    it('refuses a price that is in profit', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'loss', exitPrice: 1.1005 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('NOT_AT_A_LOSS');
+    });
+
+    it('refuses a price exactly at entry', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'loss', exitPrice: 1.1 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('NOT_AT_A_LOSS');
+    });
+
+    /** At or past the stop is a stop, which records the stop's own price. */
+    it('refuses a price at or beyond the stop', async () => {
+      await recordSignals([row()], env);
+      const out = await closeByHand({ id: row().id, result: 'loss', exitPrice: 1.0985 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('REACHED_STOP');
+    });
+
+    /** Once a target banks, the exit rule reports tp<n> whatever follows. */
+    it('refuses it on a trade that already banked a target', async () => {
+      await recordSignals([row()], env);
+      await advanceTrade({ id: row().id, targetsHit: 1, bankedPips: 10, at: 1 }, env);
+      const out = await closeByHand({ id: row().id, result: 'loss', exitPrice: 1.0996 }, env);
+      expect(out.ok).toBe(false);
+      expect(out.error).toBe('CONTRADICTS_FILLS');
+    });
+  });
+
   it('closes an open trade and records the pips', async () => {
     await recordSignals([row()], env);
     const out = await closeByHand({ id: row().id, result: 'tp1', exitPrice: 1.102 }, env);

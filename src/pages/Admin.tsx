@@ -57,7 +57,7 @@ const writeToken = (v: string) => {
 };
 
 /** Outcomes a person may record, in the order they are likely to want them. */
-const RESULTS = ['profit', 'tp1', 'tp2', 'tp3', 'be', 'sl', 'expired'] as const;
+const RESULTS = ['profit', 'loss', 'tp1', 'tp2', 'tp3', 'be', 'sl', 'expired'] as const;
 type ManualResult = (typeof RESULTS)[number];
 
 /**
@@ -69,6 +69,7 @@ type ManualResult = (typeof RESULTS)[number];
  */
 const RESULT_LABEL: Record<ManualResult, string> = {
   profit: 'Closed in profit — at my price',
+  loss: 'Cut at a loss — at my price',
   tp1: 'TP1',
   tp2: 'TP2',
   tp3: 'TP3',
@@ -80,6 +81,7 @@ const RESULT_LABEL: Record<ManualResult, string> = {
 /** The same outcomes named for the middle of a sentence. */
 const RESULT_SHORT: Record<ManualResult, string> = {
   profit: 'the profit close',
+  loss: 'the early close',
   tp1: 'TP1',
   tp2: 'TP2',
   tp3: 'TP3',
@@ -256,12 +258,13 @@ function CloseRow({
    * The reason this form exists is to close at a pip figure rather than at a
    * level, so the pip figure is the thing being decided and it should not
    * have to be worked out in your head from a five-decimal price. Only shown
-   * for 'profit', where the typed price is what gets credited — for a target
-   * the stored level is credited and a preview of the typed price would be
-   * quietly wrong.
+   * for the two discretionary closes, where the typed price is what gets
+   * credited — for a target or a stop the stored level is credited and a
+   * preview of the typed price would be quietly wrong.
    */
+  const atOwnPrice = result === 'profit' || result === 'loss';
   const preview =
-    result === 'profit' && Number.isFinite(Number(price)) && price !== ''
+    atOwnPrice && Number.isFinite(Number(price)) && price !== ''
       ? openPips(trade.symbol, trade.direction === 'SHORT' ? 'SHORT' : 'LONG', trade.entry, Number(price))
       : null;
 
@@ -367,7 +370,9 @@ function CloseRow({
             <span className="muted">
               {result === 'profit'
                 ? `Close in profit${preview === null ? '' : ` at ${signedPips(preview)}`}?`
-                : `Record ${RESULT_LABEL[result]}?`}
+                : result === 'loss'
+                  ? `Cut it${preview === null ? '' : ` at ${signedPips(preview)}`}, before the stop?`
+                  : `Record ${RESULT_LABEL[result]}?`}
             </span>
             <button type="button" className="btn" disabled={busy} onClick={submit}>
               {busy ? 'Closing…' : 'Yes, close'}

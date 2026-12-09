@@ -1,5 +1,5 @@
 /**
- * The bot's command side: /stats_daily and /stats_weekly.
+ * The bot's command side: /stats_daily, /stats_weekly and /open.
  *
  * WHY A WEBHOOK AND NOT POLLING
  * ─────────────────────────────
@@ -19,8 +19,8 @@
  * showed another.
  */
 import { buildPeriod, periodLabel, periodRange } from './strategy.bundle.mjs';
-import { periodRows } from './db.mjs';
-import { notifyConfig, sendTelegram, sendTelegramPhoto } from './notify.mjs';
+import { openTrades, periodRows } from './db.mjs';
+import { formatOpenTrades, notifyConfig, sendTelegram, sendTelegramPhoto } from './notify.mjs';
 
 /**
  * The clock the stats are reported against.
@@ -32,7 +32,7 @@ import { notifyConfig, sendTelegram, sendTelegramPhoto } from './notify.mjs';
 const ZONE = 'UTC';
 
 /** Commands this bot answers. Anything else is ignored in silence. */
-export const COMMANDS = ['/stats_daily', '/stats_weekly'];
+export const COMMANDS = ['/stats_daily', '/stats_weekly', '/open'];
 
 const signed = (v, digits = 1) =>
   `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`;
@@ -194,6 +194,16 @@ export async function answer(
   command,
   { env = process.env, now = Date.now(), anchor = null, deps = {} } = {},
 ) {
+  /**
+   * What is running right now. No date argument and no picture: it is a
+   * snapshot of the present, so an anchor would mean nothing and there is
+   * no image to draw for it.
+   */
+  if (command === '/open') {
+    const read = deps.openTrades ?? openTrades;
+    return { text: formatOpenTrades(await read(env), now), photo: null };
+  }
+
   if (command !== '/stats_daily' && command !== '/stats_weekly') return null;
   const period = command === '/stats_daily' ? 'day' : 'week';
   const at = anchor ?? now;

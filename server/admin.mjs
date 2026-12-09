@@ -127,7 +127,7 @@ export async function backtest(input, env = process.env) {
 /**
  * Outcomes a human may record. 'open' is not one: that is not a close.
  *
- * 'profit' is a REQUEST word, not a stored one. It means "I took this off in
+ * 'profit' and 'loss' are REQUEST words, not stored ones. It means "I took this off in
  * profit at my price, short of the next target" — the case where TP1 sits 55
  * pips out, price stalls at 35, and waiting for the level means handing the
  * 35 back. It is stored as an ordinary tp<n>, so nothing downstream has to
@@ -135,7 +135,7 @@ export async function backtest(input, env = process.env) {
  * hand. What makes it different from picking 'tp1' is only which price the
  * pips are counted from: this one uses the price typed in.
  */
-export const MANUAL_RESULTS = ['profit', 'tp1', 'tp2', 'tp3', 'sl', 'be', 'expired'];
+export const MANUAL_RESULTS = ['profit', 'loss', 'tp1', 'tp2', 'tp3', 'sl', 'be', 'expired'];
 
 /**
  * Pips for a trade closed by hand.
@@ -249,6 +249,40 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
     }
   }
 
+  /**
+   * A discretionary CUT: out at a price of your choosing, behind entry but
+   * short of the stop. The mirror of 'profit', and it exists for the same
+   * reason — the market turned and waiting for the stop would hand back
+   * pips that are still there.
+   */
+  if (result === 'loss') {
+    const entry = Number(trade.entry);
+    const stop = Number(trade.stop_loss);
+    const long = String(trade.direction).toUpperCase() === 'LONG';
+    const behind = long ? entry - price : price - entry;
+    if (!(behind > 0)) {
+      return {
+        ok: false,
+        error: 'NOT_AT_A_LOSS',
+        errorMessage: `${price} is not behind entry on a ${long ? 'long' : 'short'} from ${entry}. Record a profit-take or a break-even instead.`,
+      };
+    }
+    /**
+     * At or past the stop is a stop, and refused for the same reason a
+     * profit-take past its target is: the stop is a stored level, so
+     * recording the typed price would log a slightly different number and
+     * call it the result. 'sl' credits the stop's own price.
+     */
+    const reachedStop = long ? price <= stop : price >= stop;
+    if (reachedStop) {
+      return {
+        ok: false,
+        error: 'REACHED_STOP',
+        errorMessage: `${price} is at or beyond the stop (${stop}), so close it as sl — that records the stop's own price rather than an approximation of it.`,
+      };
+    }
+  }
+
   if (hit > 0 && result !== 'profit' && !result.startsWith('tp')) {
     return {
       ok: false,
@@ -273,6 +307,8 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
    * Closing the remainder of a trade that already took TP1 keeps it a tp1 —
    * it reached one target and then the rest was taken by hand.
    */
+  // A cut at a loss banks nothing, and CONTRADICTS_FILLS above has already
+  // refused it on a trade that banked a target, so `hit` is zero here.
   const finalHit = result === 'profit' ? Math.max(hit, 1) : tpMatch ? Number(tpMatch[1]) : hit;
   if (finalHit < hit) {
     return {
@@ -283,12 +319,17 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
   }
 
   /**
-   * What goes in the `result` column. 'profit' is the only request word that
-   * is not already one: it stores as the tp<n> the row now stands at, so
-   * every count, filter and image reads it as the win it is without knowing
-   * a human was involved.
+   * What goes in the `result` column. Two request words are not already
+   * one, and each stores as the ordinary outcome it is: a profit-take as
+   * the tp<n> the row now stands at, a cut as 'sl'.
+   *
+   * A cut IS a losing trade — it just lost less than the stop would have.
+   * Storing it as 'sl' with its real, smaller pip figure is exactly how
+   * 'profit' stores as tp<n> with its real, smaller one: the category is
+   * true and the number is true, and no count, filter or image has to learn
+   * a new result or know a human was involved.
    */
-  const stored = result === 'profit' ? `tp${finalHit}` : result;
+  const stored = result === 'profit' ? `tp${finalHit}` : result === 'loss' ? 'sl' : result;
 
   const targets = Array.isArray(trade.targets) ? trade.targets : [];
   const nowSeconds = Math.floor(now / 1000);
@@ -355,7 +396,9 @@ export async function closeByHand({ id, result, exitPrice, now = Date.now() }, e
         result: stored,
         resultPips,
         exitPrice: result === 'expired' ? null : price,
-        atOwnPrice: result === 'profit',
+        // Both discretionary closes are announced at the price taken
+        // rather than as a published level — see formatResolution.
+        atOwnPrice: result === 'profit' || result === 'loss',
       }),
     ],
     env,

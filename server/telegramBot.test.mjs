@@ -8,7 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { periodLabel } from './strategy.bundle.mjs';
-import { COMMANDS, dayAnchor, formatStats, handleUpdate, imageStamp, imageUrl, parseCommand } from './telegramBot.mjs';
+import { COMMANDS, answer, dayAnchor, formatStats, handleUpdate, imageStamp, imageUrl, parseCommand } from './telegramBot.mjs';
 
 describe('parseCommand', () => {
   it('takes the two commands, bare', () => {
@@ -349,5 +349,58 @@ describe('the photo URL changes when the numbers do', () => {
     expect(imageUrl('week', at, {}, imageStamp(base))).not.toBe(
       imageUrl('week', at, {}, imageStamp({ ...base, trades: 19 })),
     );
+  });
+});
+
+describe('/open', () => {
+  const trade = (over = {}) => ({
+    symbol: 'EUR/USD', direction: 'SHORT', timeframe: '30M',
+    entry: 1.08475, stop_loss: 1.08791, break_even_stop: null, break_even_at: null,
+    targets: [1.08159, 1.07843, 1.07527], targets_hit: 0, banked_pips: null,
+    bar_time: Math.floor(Date.UTC(2026, 11, 9, 6, 0, 0) / 1000), ...over,
+  });
+  const NOW = Date.UTC(2026, 11, 9, 12, 0, 0);
+
+  it('is a command the bot answers', () => {
+    expect(COMMANDS).toContain('/open');
+    expect(parseCommand('/open')).toMatchObject({ command: '/open' });
+    expect(parseCommand('/open@IchialgoBot')).toMatchObject({ command: '/open' });
+  });
+
+  it('lists what is running, with no picture', async () => {
+    const out = await answer('/open', { env: {}, now: NOW, deps: { openTrades: async () => [trade()] } });
+    expect(out.photo).toBe(null);
+    expect(out.text).toContain('EUR/USD');
+    expect(out.text).toContain('SELL');
+    expect(out.text).toContain('1.08475');
+  });
+
+  it('says so plainly when nothing is running', async () => {
+    const out = await answer('/open', { env: {}, now: NOW, deps: { openTrades: async () => [] } });
+    expect(out.text).toContain('Nothing running');
+  });
+
+  it('marks the targets already banked', async () => {
+    const out = await answer('/open', {
+      env: {}, now: NOW,
+      deps: { openTrades: async () => [trade({ targets_hit: 1, banked_pips: 31.6 })] },
+    });
+    expect(out.text).toContain('TP1 banked');
+    expect(out.text).toContain('31.6');
+  });
+
+  it('shows the break-even stop rather than the original once it has moved', async () => {
+    const out = await answer('/open', {
+      env: {}, now: NOW,
+      deps: { openTrades: async () => [trade({ break_even_stop: 1.08465, break_even_at: '2026-12-09T08:00:00Z' })] },
+    });
+    expect(out.text).toContain('1.08465');
+    expect(out.text).toContain('break-even');
+  });
+
+  /** It must not invent a live price — see formatOpenTrades. */
+  it('quotes no unrealised figure', async () => {
+    const out = await answer('/open', { env: {}, now: NOW, deps: { openTrades: async () => [trade()] } });
+    expect(out.text).not.toMatch(/unrealis|current price|now at/i);
   });
 });
