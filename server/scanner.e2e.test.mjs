@@ -713,6 +713,75 @@ run('runScan end to end', () => {
    * 7.8R, which is a difference worth being able to test rather than argue
    * about.
    */
+  /**
+   * Freeze windows the operator sets by hand against the day's calendar.
+   *
+   * What matters is that the window is judged on the BAR, not the clock: a
+   * signal belongs to the moment its bar closed, so a late scan must still
+   * refuse a bar that closed inside the window.
+   */
+  describe('freeze windows', () => {
+    /** Run the whole fixture and report what was recorded. */
+    const scanAll = async () => {
+      window = { from: 0, to: 300 };
+      const out = await runScan({ env });
+      const rows = await recentSignals({ limit: 500 }, env);
+      return { out, rows };
+    };
+
+    const dayOf = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
+    const timeOf = (sec) => new Date(sec * 1000).toISOString().slice(11, 16);
+
+    it('records normally with no windows set', async () => {
+      const { rows } = await scanAll();
+      expect(rows.length, 'the fixture must produce something to freeze').toBeGreaterThan(0);
+    });
+
+    it('refuses a signal whose bar closed inside a window', async () => {
+      // First find out what it records when nothing is frozen...
+      const before = (await scanAll()).rows;
+      expect(before.length).toBeGreaterThan(0);
+      const victim = before[0];
+      await pool.query('truncate signals, scanner_runs restart identity');
+
+      // ...then freeze the hour that signal's bar CLOSED in, and rerun.
+      const closedAt = Number(victim.bar_time) + 3600; // the fixture is hourly
+      await putSetting(
+        'freezes',
+        [{ day: dayOf(closedAt), from: timeOf(closedAt - 900), to: timeOf(closedAt + 900), note: 'test' }],
+        env,
+      );
+      const { out, rows } = await scanAll();
+
+      expect(rows.map((r) => r.id)).not.toContain(victim.id);
+      expect(out.frozen, 'the run must count what it froze').toBeGreaterThan(0);
+    });
+
+    it('leaves signals outside the window alone', async () => {
+      const before = (await scanAll()).rows;
+      const victim = before[0];
+      await pool.query('truncate signals, scanner_runs restart identity');
+
+      // A window on a DIFFERENT day must not touch it — this is the whole
+      // reason a window carries a date.
+      const closedAt = Number(victim.bar_time) + 3600;
+      await putSetting(
+        'freezes',
+        [{ day: dayOf(closedAt + 86_400), from: timeOf(closedAt - 900), to: timeOf(closedAt + 900) }],
+        env,
+      );
+      const { out, rows } = await scanAll();
+
+      expect(rows.map((r) => r.id)).toContain(victim.id);
+      expect(out.frozen).toBe(0);
+    });
+
+    it('reports zero frozen when no window is set', async () => {
+      const { out } = await scanAll();
+      expect(out.frozen).toBe(0);
+    });
+  });
+
   describe('entry switches', () => {
     const only = async (entries) => {
       await putSetting('entries', entries, env);

@@ -29,7 +29,7 @@
  * could never produce.
  */
 import { closeTrade, countPushSubs, getSetting, openTrades, putSetting } from './db.mjs';
-import { ENTRIES_KEY, readEntries, validateEntries } from './settings.mjs';
+import { ENTRIES_KEY, FREEZES_KEY, readEntries, readFreezes, validateEntries, validateFreezes } from './settings.mjs';
 import { formatResolution, notify } from './notify.mjs';
 import { pipsOf } from './strategy.bundle.mjs';
 import { pushAll, pushConfig } from './push.mjs';
@@ -66,6 +66,35 @@ export async function setEntrySwitches(input, env = process.env) {
   return { ok: true, entries };
 }
 
+
+/**
+ * The freeze windows as stored.
+ *
+ * Windows that have already ended are left in the row until the next save
+ * rather than being dropped on read: a read is not the moment to change
+ * what is stored, and the page is clearer showing this morning's entries
+ * greyed out than silently losing them mid-day.
+ */
+export async function readFreezeWindows(env = process.env) {
+  return { ok: true, freezes: readFreezes(await getSetting(FREEZES_KEY, env)) };
+}
+
+/**
+ * Replace the freeze windows.
+ *
+ * The whole list is sent each time rather than added to one at a time: the
+ * page holds the list the operator is looking at, and a partial update
+ * would let two tabs quietly undo each other.
+ *
+ * Windows that have already ended are dropped here, so the row does not
+ * grow for ever and yesterday's notes clear themselves.
+ */
+export async function setFreezeWindows(input, env = process.env, now = Date.now()) {
+  const checked = validateFreezes(input, now);
+  if (!checked.ok) return { ok: false, error: 'BAD_FREEZE', errorMessage: checked.error };
+  await putSetting(FREEZES_KEY, checked.windows, env);
+  return { ok: true, freezes: checked.windows };
+}
 
 /**
  * Whether push is configured, and how many devices are subscribed.

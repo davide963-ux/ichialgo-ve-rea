@@ -27,7 +27,7 @@
 import { isConfigured } from '../server/db.mjs';
 import { bearerOf } from '../server/scanAuth.mjs';
 import { authoriseAdmin } from '../server/adminAuth.mjs';
-import { backtest, closeByHand, pushStatus, readEntrySwitches, sendTestPush, setEntrySwitches } from '../server/admin.mjs';
+import { backtest, closeByHand, pushStatus, readEntrySwitches, readFreezeWindows, sendTestPush, setEntrySwitches, setFreezeWindows } from '../server/admin.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -101,6 +101,13 @@ export default async function handler(req, res) {
       const out = await sendTestPush(process.env);
       return send(res, out.ok ? 200 : 400, out);
     }
+    if (body?.action === 'freezes') {
+      return send(res, 200, await readFreezeWindows(process.env));
+    }
+    if (body?.action === 'setFreezes') {
+      const out = await setFreezeWindows(body.freezes, process.env);
+      return send(res, out.ok ? 200 : 400, out);
+    }
     if (body?.action === 'backtest') {
       const out = await backtest(body.entries, process.env);
       return send(res, out.ok ? 200 : 400, out);
@@ -112,7 +119,8 @@ export default async function handler(req, res) {
     return send(res, 400, {
       error: 'UNKNOWN_ACTION',
       errorMessage:
-        "action must be 'close', 'entries', 'setEntries', 'pushStatus', 'testPush' or 'backtest'.",
+        "action must be 'close', 'entries', 'setEntries', 'freezes', 'setFreezes', " +
+        "'pushStatus', 'testPush' or 'backtest'.",
     });
   } catch (err) {
     return send(res, 500, { error: 'ADMIN_FAILED', errorMessage: err?.message || String(err) });

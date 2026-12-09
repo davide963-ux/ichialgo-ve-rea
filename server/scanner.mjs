@@ -79,7 +79,7 @@ import {
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
 import { advanceTrade, armBreakEven, closeTrade, finishRun, getSetting, openTrades, recordSignals, startRun } from './db.mjs';
-import { ENTRIES_KEY, readEntries } from './settings.mjs';
+import { ENTRIES_KEY, FREEZES_KEY, frozenAt, readEntries, readFreezes } from './settings.mjs';
 import { notify, telegramTextOf } from './notify.mjs';
 import { pushAll } from './push.mjs';
 
@@ -573,6 +573,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       armed: 0,
       stale: 0,
       blockedByOpen: 0,
+      frozen: 0,
       errors: [],
       notified: { enabled: false, sent: 0, failed: 0 },
       detail: {},
@@ -589,6 +590,12 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * One indexed read of a single row is not worth caching around.
    */
   const entries = readEntries(await getSetting(ENTRIES_KEY, env));
+  /**
+   * Freeze windows the operator entered by hand, read fresh every run so a
+   * window added this morning applies on the next scan rather than the next
+   * deploy.
+   */
+  const freezes = readFreezes(await getSetting(FREEZES_KEY, env));
 
   const errors = [];
   const perPair = {};
@@ -606,6 +613,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * have come apart, which is worth seeing in the run log.
    */
   let blockedByOpen = 0;
+  /** Signals refused because their bar closed inside a freeze window. */
+  let frozen = 0;
   /**
    * Signals too old to open a trade on. Non-zero means scanning had a gap
    * and the catch-up found bars nobody could still trade.
@@ -795,6 +804,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       const stillOpen = (openBySymbol.get(symbol) ?? []).filter((t) => !closedThisRun.has(t.id));
       const blocked = [];
       const staleRows = [];
+      const frozenRows = [];
       const admitted = [];
 
       /**
@@ -825,6 +835,27 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
           staleRows.push(row);
           continue;
         }
+        /**
+         * A freeze the operator set against the day's calendar.
+         *
+         * Judged on the BAR, not on the clock: the signal belongs to the
+         * moment the bar closed, so a scan running late must still refuse a
+         * bar that closed inside the window, and must still take one that
+         * closed outside it.
+         *
+         * It refuses to RECORD rather than stopping the detector. The
+         * detector replays one position per pair, and gating it there would
+         * change which later setups exist at all — a freeze is about when a
+         * trade may be taken, not about what the strategy sees. The cost is
+         * the same one `stale` already has: the detector goes on simulating
+         * the trade it would have opened, so the pair can stay quiet for a
+         * while afterwards.
+         */
+        const freeze = frozenAt(freezes, row.bar_time + barSeconds);
+        if (freeze) {
+          frozenRows.push({ row, freeze });
+          continue;
+        }
         if (stillOpen.length > 0 || admitted.length > 0) {
           blocked.push(row);
           continue;
@@ -833,6 +864,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
       }
       if (blocked.length > 0) blockedByOpen += blocked.length;
       if (staleRows.length > 0) stale += staleRows.length;
+      if (frozenRows.length > 0) frozen += frozenRows.length;
 
       /**
         * The ids the database actually took — not what the detector found.
@@ -856,6 +888,9 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
         recorded: added,
         ...(blocked.length > 0 ? { blockedByOpen: blocked.length } : {}),
         ...(staleRows.length > 0 ? { stale: staleRows.length } : {}),
+        ...(frozenRows.length > 0
+          ? { frozen: frozenRows.map(({ row, freeze }) => `${row.symbol} @ ${freeze.from}-${freeze.to}${freeze.note ? ` (${freeze.note})` : ''}`) }
+          : {}),
       };
     } catch (err) {
       errors.push(`${symbol}: ${err?.message || String(err)}`);
@@ -897,6 +932,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     advanced,
     armed,
     stale,
+    /** Refused because the operator froze that time. */
+    frozen,
     entries,
     blockedByOpen,
     /** Echoed so a run log says which history it belongs to. */

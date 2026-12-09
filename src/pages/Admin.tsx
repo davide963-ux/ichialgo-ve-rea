@@ -36,6 +36,7 @@ import { Simulator } from '../components/Simulator';
 import { EntrySwitches } from '../components/EntrySwitches';
 import { PushAdmin } from '../components/PushAdmin';
 import { Backtest } from '../components/Backtest';
+import { FreezeWindows } from '../components/FreezeWindows';
 
 const TOKEN_KEY = 'ichialgo.adminToken';
 
@@ -164,6 +165,7 @@ export function Admin() {
             }}
           />
           <EntrySwitches token={token} />
+          <FreezeWindows token={token} />
           <PushAdmin token={token} />
           <Backtest token={token} />
           <ResultsImage signals={history.signals} />
