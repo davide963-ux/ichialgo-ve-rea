@@ -31,11 +31,39 @@ export function makePair(symbol: string): PairConfig {
  * just the ones it scans, which is what stops a delisted pair leaving a
  * position open for ever.
  */
+/**
+ * USD/CHF was dropped on 2026-12-10 and CHF/JPY put in its place. Measured
+ * on everything the database held:
+ *
+ *   pair      closed   W   L     pips       R
+ *   USD/CHF       11   3   8    -58.8   -3.00
+ *   EUR/USD       12   2   3    +15.2   +1.64
+ *   GBP/USD       13   3   4    +28.4   +0.19
+ *   AUD/USD       11   6   5    +53.9   +3.99
+ *   NZD/USD        8   3   3    +65.6   +2.11
+ *   USD/JPY       17   9   3   +173.6  +15.14
+ *
+ * It was the only pair left in the red once USD/CAD had gone, and it lost
+ * on eight of eleven. USD/JPY was by a distance the best, which is the
+ * reason the replacement is a yen cross rather than another dollar pair.
+ *
+ * CHF/JPY is the first pair here with no USD leg. Nothing needed changing
+ * for it: makePair reads the quote currency, so it is quoted to three
+ * decimals and its pip is 0.01, and the calculator prices a cross through
+ * USD/JPY, which is still scanned. Twelve Data serves it under the same
+ * "CHF/JPY" symbol and Yahoo as CHFJPY=X.
+ *
+ * As with USD/CAD, removing USD/CHF does NOT erase its history: getPair
+ * falls back to makePair for a symbol no longer registered, so /pair/USDCHF
+ * and the history table still read those rows. An open USD/CHF trade also
+ * still resolves, because the scanner looks at every symbol holding an open
+ * trade rather than only the ones it scans.
+ */
 export const MAJOR_PAIRS: PairConfig[] = [
   'EUR/USD',
   'GBP/USD',
   'USD/JPY',
-  'USD/CHF',
+  'CHF/JPY',
   'AUD/USD',
   'NZD/USD',
 ].map(makePair);
@@ -49,13 +77,33 @@ const EXTRA_SYMBOLS: string[] = [];
 
 export const PAIRS: PairConfig[] = [...MAJOR_PAIRS, ...EXTRA_SYMBOLS.map(makePair)];
 
-export const PAIR_MAP: ReadonlyMap<string, PairConfig> = new Map(PAIRS.map((p) => [p.symbol, p]));
+/**
+ * Pairs the scanner has STOPPED trading, whose history the site still serves.
+ *
+ * They are deliberately not in PAIRS: nothing scans them, they are off the
+ * dashboard, out of the calculator and have no SEO page. But their trades are
+ * in the database for good, and a link to /pair/USDCAD that answers "not in
+ * the pair list" makes a page of real results unreachable — which is exactly
+ * what happened when USD/CAD was dropped and went unnoticed until USD/CHF
+ * followed it.
+ *
+ * Being listed here only means: the slug resolves and the history renders.
+ */
+export const RETIRED_PAIRS: PairConfig[] = ['USD/CAD', 'USD/CHF'].map(makePair);
+
+/** Everything the site can describe, traded or not. */
+const KNOWN_PAIRS: PairConfig[] = [...PAIRS, ...RETIRED_PAIRS];
+
+export const PAIR_MAP: ReadonlyMap<string, PairConfig> = new Map(KNOWN_PAIRS.map((p) => [p.symbol, p]));
 
 export function getPair(symbol: string): PairConfig {
   return PAIR_MAP.get(symbol) ?? makePair(symbol);
 }
 
+/** True when the pair is still scanned, as opposed to only remembered. */
+export const isTraded = (symbol: string) => PAIRS.some((p) => p.symbol === symbol);
+
 /** URL-safe slug: "EUR/USD" <-> "EURUSD" */
 export const pairToSlug = (symbol: string) => symbol.replace('/', '');
 export const slugToPair = (slug: string) =>
-  PAIRS.find((p) => pairToSlug(p.symbol) === slug.toUpperCase())?.symbol;
+  KNOWN_PAIRS.find((p) => pairToSlug(p.symbol) === slug.toUpperCase())?.symbol;
