@@ -127,16 +127,6 @@ wins   = [r for r in closed if r["result_pips"] > 1.5]
 losses = [r for r in closed if r["result_pips"] < -1.5]
 scratch = len(closed) - len(wins) - len(losses)
 
-# Running total in the order the trades were OPENED, which is the order they
-# are listed in and the order they appear in Telegram.
-run, low, low_at = 0.0, 0.0, None
-running = []
-for r in sel:
-    if r["result_pips"] is not None:
-        run += r["result_pips"]
-        if run < low: low, low_at = run, HHMM(r["bar_time"])
-    running.append(None if r["result_pips"] is None else run)
-
 def sgn(v, d=1):
     return f"{'+' if v > 0 else '-' if v < 0 else ''}{abs(v):.{d}f}"
 def tone(v): return GREEN if v > 0.05 else RED if v < -0.05 else MUTED
@@ -181,9 +171,8 @@ def tile(label, value, colour, note):
 
 A.append(Table([[tile("Day total", sgn(net) + " pips", tone(net), f"{len(closed)} closed trades"), "",
                  tile("Record", f"{len(wins)}W / {len(losses)}L", INK, f"{scratch} scratched at break-even"), "",
-                 tile("Worst point", f"{sgn(low, 0)} pips", RED, f"low water at {low_at}" if low_at else "never below zero"), "",
                  tile("Still open", str(len(op)), AMBER if op else MUTED, "no result yet")]],
-               colWidths=[(W-9*mm)/4, 3*mm, (W-9*mm)/4, 3*mm, (W-9*mm)/4, 3*mm, (W-9*mm)/4],
+               colWidths=[(W-6*mm)/3, 3*mm, (W-6*mm)/3, 3*mm, (W-6*mm)/3],
                style=TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),
                                  ("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0)])))
 A.append(Spacer(1, 10))
@@ -191,7 +180,7 @@ A.append(Spacer(1, 10))
 # ── every trade ─────────────────────────────────────────────────────────
 ENTRY = {"breakout": "KUMO BREAK", "pullback": "PULLBACK"}
 rws = []
-for r, tot in zip(sel, running):
+for r in sel:
     live = r["result_pips"] is None
     res = "OPEN" if live else r["result"].upper()
     rws.append([
@@ -201,15 +190,15 @@ for r, tot in zip(sel, running):
         f"{r['stop_loss']:.5f}".rstrip("0").rstrip("."),
         P(res, CELLB, GREEN if res.startswith("TP") else RED if res == "SL" else AMBER if res == "OPEN" else MUTED),
         P("-" if live else sgn(r["result_pips"]), CELLB, None if live else tone(r["result_pips"])),
-        P("-" if tot is None else sgn(tot), CELL, None if tot is None else tone(tot)),
     ])
-A.append(table(["TIME", "PAIR", "SIDE", "ENTRY", "PRICE", "STOP", "RESULT", "PIPS", "RUNNING"],
-               rws, [13*mm, 19*mm, 15*mm, 28*mm, 20*mm, 20*mm, 17*mm, 16*mm, 20*mm],
-               aligns={7: "RIGHT", 8: "RIGHT"}))
-A.append(Spacer(1, 4))
-A.append(Paragraph(
-    f"<b>RUNNING</b> is the day's total after that trade. It ends at <b>{sgn(net)} pips</b>. "
-    f"A trade with no result yet adds nothing to it.", SMALL))
+rws.append([P("Day total", CELLB), "", "", "", "", "", "",
+            P(sgn(net), CELLB, tone(net))])
+t = table(["TIME", "PAIR", "SIDE", "ENTRY", "PRICE", "STOP", "RESULT", "PIPS"],
+          rws, [15*mm, 22*mm, 17*mm, 30*mm, 23*mm, 23*mm, 19*mm, 20*mm],
+          aligns={7: "RIGHT"})
+t.setStyle(TableStyle([("LINEABOVE", (0, len(rws)), (-1, len(rws)), 0.8, RULE),
+                       ("BACKGROUND", (0, len(rws)), (-1, len(rws)), BAND)]))
+A.append(t)
 
 # ── the open one ────────────────────────────────────────────────────────
 if op:
@@ -270,4 +259,4 @@ A.append(Table([[P(h, CELLB), P(b)] for h, b in notes], colWidths=[48*mm, W-48*m
 
 doc.build(A)
 print("wrote", OUT)
-print(f"check: {len(closed)} closed, day {net:+.1f} pips, low {low:+.1f}, {len(wins)}W/{len(losses)}L/{scratch}S")
+print(f"check: {len(closed)} closed, day {net:+.1f} pips, {len(wins)}W/{len(losses)}L/{scratch}S")
