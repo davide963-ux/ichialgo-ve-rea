@@ -2622,3 +2622,184 @@ i.sim-full {
     animation: none;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════
+   Equity curve — /equity
+   ───────────────────────────────────────────────────────────
+   Two stacked SVG panels sharing one time axis. Every stroke
+   carries vector-effect: non-scaling-stroke in the markup, so
+   the widths below are the widths on screen at any container
+   size — a 2px line stays 2px on a phone instead of fattening
+   with the viewBox.
+   ═══════════════════════════════════════════════════════════ */
+.eq-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.eq-unit {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.btn-xs {
+  padding: 4px 9px;
+  font-size: 0.72rem;
+}
+
+.eq-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  /* Room for the hover readout without the panel resizing as it
+     appears and disappears. */
+  touch-action: pan-y;
+}
+
+/* Gridlines are one step off the surface and solid: a dashed grid
+   competes with the data for attention. */
+.eq-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+/* Zero is not a gridline, it is the thing the curve is measured
+   against, so it gets the stronger ink. */
+.eq-zero {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+.eq-line {
+  fill: none;
+  stroke: var(--mint);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+/* A wash, never a block: the line carries the value, the fill only
+   says which side of zero it is on. */
+.eq-fill {
+  fill: var(--mint);
+  opacity: 0.1;
+  stroke: none;
+}
+
+.dd-line {
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dd-fill {
+  fill: var(--red);
+  opacity: 0.1;
+  stroke: none;
+}
+
+/* End-markers carry a 2px ring in the surface colour so they stay
+   legible where they sit on the line or cross the crosshair. */
+.eq-dot {
+  fill: var(--mint);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.dd-dot {
+  fill: var(--red);
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+/* Text wears text inks, never the series colour — the mark beside
+   it carries the identity. The one exception is the drawdown's own
+   figure, where the word "worst" needs to read as a warning. */
+.eq-tick,
+.eq-axis,
+.eq-panel-tag {
+  fill: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-panel-tag {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  fill: var(--faint);
+}
+
+.eq-label {
+  fill: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.eq-label.neg {
+  fill: var(--red);
+}
+
+.eq-hover line {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+
+/* The readout sits below the chart rather than floating over it:
+   a tooltip that covers the curve hides the thing being read, and
+   on a touch screen it lands under the finger. */
+.eq-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  margin: 10px 0 0;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.eq-readout > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.eq-readout dt {
+  font-size: 0.66rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.eq-readout dd {
+  margin: 0;
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.eq-note {
+  margin: 8px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  max-width: 68ch;
+}
+
+@media (max-width: 620px) {
+  /* The readout becomes two columns rather than one long strip, so
+     it does not push the chart off the top of the screen. */
+  .eq-readout {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 16px;
+  }
+}

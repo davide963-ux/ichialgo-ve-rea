@@ -8,6 +8,7 @@ import { useStrategyEngine } from './hooks/useSignals';
 import { CalculatorPage } from './pages/CalculatorPage';
 import { Admin } from './pages/Admin';
 import { Dashboard } from './pages/Dashboard';
+import { EquityPage } from './pages/EquityPage';
 import { History } from './pages/History';
 import { NotFound } from './pages/NotFound';
 import { PairPage } from './pages/PairPage';
@@ -66,6 +67,7 @@ export default function App() {
           <Route path="/pair/:slug" element={<PairPage />} />
           <Route path="/strategy" element={<StrategyPage />} />
           <Route path="/history" element={<History />} />
+          <Route path="/equity" element={<EquityPage />} />
           <Route path="/calculator" element={<CalculatorPage />} />
           {/* Not linked from the nav: it is an operator's page, not a
               visitor's. The API behind it is what is actually guarded. */}
@@ -80,8 +82,7 @@ export default function App() {
               the strategy has SAID, per pair, which is /history. */}
           <Route path="/backtest" element={<Navigate to="/history" replace />} />
           <Route path="/results" element={<Navigate to="/history" replace />} />
-          <Route path="/performance" element={<Navigate to="/history" replace />} />
-          <Route path="/equity" element={<Navigate to="/" replace />} />
+          <Route path="/performance" element={<Navigate to="/equity" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
         <Footer />

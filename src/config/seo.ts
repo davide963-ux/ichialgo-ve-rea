@@ -85,6 +85,19 @@ export const HISTORY: PageSeo = {
   ],
 };
 
+export const EQUITY: PageSeo = {
+  path: '/equity',
+  title: 'Equity curve and max drawdown | Ichialgo',
+  description:
+    'Every closed Ichimoku signal as one running total in R, with maximum drawdown, expectancy per trade and profit factor. Counted by the fills and at full size.',
+  index: true,
+  h1: 'Equity curve',
+  paragraphs: [
+    'Every signal the scanner has closed, in the order it closed, as a single running total. Measured in R — the result of a trade divided by the risk it took — because a curve has to cross pairs and pips do not: a JPY pip and a EUR/USD pip are different amounts of money.',
+    'Beneath the curve is the drawdown: how far the total sat below its own high-water mark at the time, measured from the running peak rather than from the all-time high. The page reports maximum drawdown, expectancy per trade, profit factor and the worst losing streak, and counts the record two ways — what a position taken in thirds actually kept, and how far the move went.',
+  ],
+};
+
 export const CALCULATOR: PageSeo = {
   path: '/calculator',
   title: 'Forex position size calculator | Ichialgo',
@@ -136,7 +149,7 @@ export function pairSeo(symbol: string): PageSeo {
 
 /** Every page that should be in the sitemap and pre-rendered as its own file. */
 export function indexablePages(): PageSeo[] {
-  return [HOME, STRATEGY, ...PAIRS.map((p) => pairSeo(p.symbol)), HISTORY, CALCULATOR];
+  return [HOME, STRATEGY, ...PAIRS.map((p) => pairSeo(p.symbol)), HISTORY, EQUITY, CALCULATOR];
 }
 
 export const absoluteUrl = (path: string) => `${SITE_URL}${path === '/' ? '/' : path}`;
