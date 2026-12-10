@@ -110,24 +110,27 @@ calc = []
 for r in sel:
     o = dict(t=dt.datetime.fromtimestamp(r["bar_time"], TZ).strftime("%H:%M"), **r)
     if r["result"] in ("open", "expired"):
-        o["r_fills"] = o["r_full"] = o["pips_fills"] = None
+        o["pips_fills"] = o["pips_full"] = None
     else:
         tg = r["targets"] or []; share = 1/len(tg) if tg else 1
         hit = min(r["targets_hit"] or 0, len(tg))
         rf = sum(rAt(r, tg[n]) for n in range(hit))*share + (1-hit*share)*rAt(r, r["exit_price"])
-        o["r_fills"] = rf
-        o["r_full"] = r["result_pips"] / r["stop_pips"]
         o["pips_fills"] = rf * r["stop_pips"]
+        o["pips_full"] = r["result_pips"]
     calc.append(o)
 
-closed = [o for o in calc if o["r_fills"] is not None]
-op     = [o for o in calc if o["r_fills"] is None]
-net_f  = sum(o["r_fills"] for o in closed)
-net_u  = sum(o["r_full"] for o in closed)
-wins   = [o for o in closed if o["r_fills"] > 0.05]
-losses = [o for o in closed if o["r_fills"] < -0.05]
+closed = [o for o in calc if o["pips_fills"] is not None]
+op     = [o for o in calc if o["pips_fills"] is None]
+net_f  = sum(o["pips_fills"] for o in closed)
+net_u  = sum(o["pips_full"] for o in closed)
+# A scratch is anything inside a pip and a half either way: the break-even
+# rule parks the stop just past the entry, so these land near zero but not on
+# it, and calling a +1.0 pip exit a "win" would flatter the record.
+SCRATCH = 1.5
+wins   = [o for o in closed if o["pips_fills"] > SCRATCH]
+losses = [o for o in closed if o["pips_fills"] < -SCRATCH]
 scratch= len(closed) - len(wins) - len(losses)
-gw = sum(o["r_fills"] for o in wins); gl = -sum(o["r_fills"] for o in losses)
+gw = sum(o["pips_fills"] for o in wins); gl = -sum(o["pips_fills"] for o in losses)
 
 # Ordered by when each trade CLOSED, because that is when the balance moved.
 # Opening order is a different sequence entirely: the 00:30 GBP/USD was the
@@ -137,7 +140,7 @@ eq = peak = mdd = 0.0
 trough = (0.0, None)
 run = []
 for o in by_close:
-    eq += o["r_fills"]; peak = max(peak, eq); mdd = max(mdd, peak - eq)
+    eq += o["pips_fills"]; peak = max(peak, eq); mdd = max(mdd, peak - eq)
     if eq < trough[0]: trough = (eq, o)
     run.append((o, eq))
 trough_at = (dt.datetime.fromtimestamp(trough[1]["exit_at"], TZ).strftime("%H:%M")
@@ -166,7 +169,7 @@ if not calc:
     raise SystemExit(0)
 
 
-def sgn(v, d=2, unit="R"):
+def sgn(v, d=1, unit=""):
     return f"{'+' if v > 0 else '-' if v < 0 else ''}{abs(v):.{d}f}{unit}"
 def tone(v): return GREEN if v > 0.0005 else RED if v < -0.0005 else MUTED
 
@@ -210,11 +213,11 @@ def tile(label, value, colour, note):
                                    ("TOPPADDING",(0,0),(0,0),7),("BOTTOMPADDING",(0,2),(0,2),7),
                                    ("TOPPADDING",(0,1),(0,1),1),("BOTTOMPADDING",(0,1),(0,1),2)]))
 
-A.append(Table([[tile("Realised today", sgn(net_f, 2), tone(net_f), f"over {len(closed)} closed trades"),
+A.append(Table([[tile("Realised today", sgn(net_f) + " pips", tone(net_f), f"over {len(closed)} closed trades"),
                  "",
                  tile("Record", f"{len(wins)}W / {len(losses)}L", INK, f"{scratch} scratched at break-even"),
                  "",
-                 tile("Worst point", f"-{mdd:.2f}R", RED, f"low water at {trough_at}"),
+                 tile("Worst point", f"-{mdd:.0f} pips", RED, f"low water at {trough_at}"),
                  "",
                  tile("Still open", str(len(op)), AMBER if op else MUTED, "no result yet")]],
                colWidths=[(W-9*mm)/4, 3*mm, (W-9*mm)/4, 3*mm, (W-9*mm)/4, 3*mm, (W-9*mm)/4],
@@ -222,17 +225,17 @@ A.append(Table([[tile("Realised today", sgn(net_f, 2), tone(net_f), f"over {len(
                                  ("LEFTPADDING",(0,0),(-1,-1),0),("RIGHTPADDING",(0,0),(-1,-1),0)])))
 A.append(Spacer(1, 4))
 A.append(Paragraph(
-    f"<b>The day closed {sgn(net_f,2)} by the fills.</b> It was {sgn(-mdd,2)} down at its worst: "
+    f"<b>The day closed {sgn(net_f)} pips by the fills.</b> It was {sgn(-mdd)} pips down at its worst: "
     f"{stops_before} of the first {tro_i + 1} trades to resolve were stopped out. The last "
     f"{len(after)}, closing between {rally_from} and {rally_to}, made all of it back and a little more. "
     f"Counted the other way - as if each position had been carried whole to the furthest level "
-    f"price reached - the day is {sgn(net_u,2)}. Both are below; the difference is explained on page 2.", BODY))
+    f"price reached - the day is {sgn(net_u)} pips. Both are below, trade by trade.", BODY))
 
 # ── every trade ─────────────────────────────────────────────────────────
 A.append(Paragraph("Every trade, in order", H2))
 rws = []
 for o in calc:
-    live = o["r_fills"] is None
+    live = o["pips_fills"] is None
     res = "OPEN" if live else o["result"].upper()
     rws.append([
         o["t"], o["symbol"], o["direction"].title(),
@@ -241,39 +244,41 @@ for o in calc:
         f"{o['stop_loss']:.5f}".rstrip("0").rstrip(".") if o["stop_loss"] else "-",
         f"{o['stop_pips']:.1f}",
         P(res, CELLB, GREEN if res.startswith("TP") else RED if res == "SL" else AMBER if res == "OPEN" else MUTED),
-        P("-" if live else sgn(o["pips_fills"], 1, ""), CELL, None if live else tone(o["pips_fills"])),
-        P("-" if live else sgn(o["r_fills"]), CELLB, None if live else tone(o["r_fills"])),
+        P("-" if live else sgn(o["pips_full"]), CELL, None if live else tone(o["pips_full"])),
+        P("-" if live else sgn(o["pips_fills"]), CELLB, None if live else tone(o["pips_fills"])),
     ])
-A.append(table(["TIME", "PAIR", "SIDE", "ENTRY", "PRICE", "STOP", "RISK pips", "RESULT", "PIPS", "R"],
-               rws, [13*mm, 19*mm, 12*mm, 17*mm, 20*mm, 20*mm, 15*mm, 18*mm, 16*mm, 14*mm],
+A.append(table(["TIME", "PAIR", "SIDE", "ENTRY", "PRICE", "STOP", "RISK", "RESULT", "AT FULL SIZE", "PIPS KEPT"],
+               rws, [12*mm, 18*mm, 11*mm, 16*mm, 19*mm, 19*mm, 12*mm, 18*mm, 20*mm, 19*mm],
                aligns={6:"RIGHT", 8:"RIGHT", 9:"RIGHT"}))
 A.append(Spacer(1, 3))
 A.append(Paragraph(
-    "PIPS and R are what the position actually kept: a third comes off at each target, and whatever "
-    "is left is priced at the exit the scanner recorded. R is the result divided by that trade's own "
-    "risk, so the last column can be added up across pairs and the PIPS column cannot.", SMALL))
+    "<b>PIPS KEPT</b> is what the position actually took out of the market: a third comes off at each "
+    "target, and whatever is left is priced at the exit the scanner recorded. <b>AT FULL SIZE</b> is the "
+    "distance to the furthest level price reached, as if the whole position had been carried there - "
+    "that is the figure the signals page publishes. RISK is the stop, in pips.", SMALL))
 
 # ── the open one ────────────────────────────────────────────────────────
 if op:
     o = op[0]
-    unreal = rAt(o, MARK) if MARK is not None else None
+    unreal = rAt(o, MARK) * o["stop_pips"] if MARK is not None else None
     blk = []
     blk.append(Paragraph("The one still running", H2))
     blk.append(table(["OPENED", "PAIR", "SIDE", "ENTRY", "STOP", "TARGETS", "BANKED", ("MARK " + MARK_AT).strip(), "OPEN P&amp;L"],
         [[o["t"], o["symbol"], o["direction"].title(), f"{o['entry']:.3f}", f"{o['stop_loss']:.3f}",
           " / ".join(f"{t:.3f}" for t in o["targets"]), "none",
           "-" if MARK is None else f"{MARK:.3f}",
-          P("-" if unreal is None else sgn(unreal), CELLB, None if unreal is None else tone(unreal))]],
+          P("-" if unreal is None else sgn(unreal) + " pips", CELLB,
+            None if unreal is None else tone(unreal))]],
         [17*mm, 19*mm, 12*mm, 18*mm, 18*mm, 34*mm, 19*mm, 19*mm, 22*mm],
         aligns={8:"RIGHT"}))
     blk.append(Spacer(1, 3))
     blk.append(Paragraph(
-        f"<b>This is not in the {sgn(net_f,2)} above and should not be added to it.</b> No target has "
+        f"<b>This is not in the {sgn(net_f)} pips above and should not be added to it.</b> No target has "
         f"banked and the stop has not been reached, so the trade has no result yet. The mark is an "
         f"indicative quote from a different data feed than the scanner uses - the two have been measured "
         f"to differ by up to 45 pips on a 30-minute bar - so treat it as a direction, not a figure."
         if MARK is not None else
-        f"<b>This is not in the {sgn(net_f,2)} above.</b> No target has banked and the stop has not "
+        f"<b>This is not in the {sgn(net_f)} pips above.</b> No target has banked and the stop has not "
         f"been reached, so the trade has no result yet.", SMALL))
     A.append(KeepTogether(blk))
 
@@ -281,23 +286,24 @@ if op:
 A.append(Paragraph("By pair", H2))
 bp = defaultdict(lambda: [0, 0.0, 0.0, 0])
 for o in closed:
-    b = bp[o["symbol"]]; b[0] += 1; b[1] += o["pips_fills"]; b[2] += o["r_fills"]
-    b[3] += 1 if o["r_fills"] > 0.05 else 0
+    b = bp[o["symbol"]]; b[0] += 1; b[1] += o["pips_fills"]; b[2] += o["pips_full"]
+    b[3] += 1 if o["pips_fills"] > SCRATCH else 0
 rws = [[k, bp[k][0], f"{bp[k][3]}W / {bp[k][0]-bp[k][3]}L",
-        P(sgn(bp[k][1], 1, ""), CELL, tone(bp[k][1])),
-        P(sgn(bp[k][2]), CELLB, tone(bp[k][2]))] for k in sorted(bp)]
+        P(sgn(bp[k][2]), CELL, tone(bp[k][2])),
+        P(sgn(bp[k][1]), CELLB, tone(bp[k][1]))] for k in sorted(bp)]
 rws.append([P("All pairs", CELLB), P(str(len(closed)), CELLB), P(f"{len(wins)}W / {len(losses)}L", CELLB),
-            P("not summable", CELL, MUTED), P(sgn(net_f), CELLB, tone(net_f))])
-t = table(["PAIR", "TRADES", "RECORD", "PIPS", "R"], rws,
+            P(sgn(net_u), CELLB, tone(net_u)), P(sgn(net_f), CELLB, tone(net_f))])
+t = table(["PAIR", "TRADES", "RECORD", "AT FULL SIZE", "PIPS KEPT"], rws,
           [34*mm, 20*mm, 28*mm, 30*mm, 30*mm], aligns={1:"RIGHT", 3:"RIGHT", 4:"RIGHT"})
 t.setStyle(TableStyle([("LINEABOVE", (0, len(rws)), (-1, len(rws)), 0.8, RULE),
                        ("BACKGROUND", (0, len(rws)), (-1, len(rws)), BAND)]))
 A.append(t)
 A.append(Spacer(1, 3))
 A.append(Paragraph(
-    "The PIPS column has no total, and that is deliberate: a USD/JPY pip is 0.01 and a EUR/USD pip is "
-    "0.0001, so adding them would be adding unlike things. The R column totals because dividing each "
-    "result by its own risk removes the unit.", SMALL))
+    "<b>One caveat on the All pairs row.</b> A USD/JPY pip is 0.01 of a yen and a EUR/USD pip is "
+    "0.0001 of a dollar, so what a pip is worth in money depends on the pair and on your position "
+    "size. The total is the right number if you trade the same lot on every pair, which is the usual "
+    "way to read a pip count - but it is a count, not a currency amount.", SMALL))
 
 # ── running total through the day ───────────────────────────────────────
 # A day whose trades are all still running has no running total to draw.
@@ -338,7 +344,7 @@ if run:
     for o, e in run:
         rws.append([dt.datetime.fromtimestamp(o["exit_at"], TZ).strftime("%H:%M"), o["symbol"],
                     P(o["result"].upper(), CELL, GREEN if o["result"].startswith("tp") else RED if o["result"] == "sl" else MUTED),
-                    P(sgn(o["r_fills"]), CELL, tone(o["r_fills"])),
+                    P(sgn(o["pips_fills"]), CELL, tone(o["pips_fills"])),
                     bar_cell(e),
                     P(sgn(e), CELLB, tone(e))])
     t = Table([[P(h, CELLB) for h in ["CLOSED", "PAIR", "RESULT", "THIS TRADE", "RUNNING TOTAL", ""]]] + rws,
@@ -354,8 +360,8 @@ if run:
     A.append(t)
     A.append(Spacer(1, 3))
     A.append(Paragraph(
-        f"Bars run from the zero line. The deepest point was {sgn(-mdd,2)}, reached when the {trough_at} "
-        f"trade closed; the day finished {sgn(net_f,2)}.", SMALL))
+        f"Bars run from the zero line. The deepest point was {sgn(-mdd)} pips, reached when the "
+        f"{trough_at} trade closed; the day finished {sgn(net_f)} pips.", SMALL))
 
 
 # ── the two ways of counting ────────────────────────────────────────────
@@ -364,44 +370,45 @@ if closed:
     A.append(Paragraph(
         "A third of the position comes off at each of the three targets, which makes \"what did this trade "
         "make\" two different questions. Today they differ by "
-        f"{abs(net_u - net_f):.2f}R.", BODY))
+        f"{abs(net_u - net_f):.1f} pips.", BODY))
     rws = []
     for o in closed:
-        if abs(o["r_full"] - o["r_fills"]) < 0.005: continue
+        if abs(o["pips_full"] - o["pips_fills"]) < 0.05: continue
         rws.append([o["t"], o["symbol"], P(o["result"].upper(), CELL, GREEN),
-                    P(sgn(o["r_fills"]), CELL, tone(o["r_fills"])),
-                    P(sgn(o["r_full"]), CELL, tone(o["r_full"])),
-                    P(f"-{abs(o['r_full']-o['r_fills']):.2f}R", CELL, MUTED)])
+                    P(sgn(o["pips_fills"]), CELL, tone(o["pips_fills"])),
+                    P(sgn(o["pips_full"]), CELL, tone(o["pips_full"])),
+                    P(sgn(o["pips_fills"] - o["pips_full"]), CELL, MUTED)])
     rws.append([P("Day", CELLB), "", "", P(sgn(net_f), CELLB, tone(net_f)),
-                P(sgn(net_u), CELLB, tone(net_u)), P(f"-{abs(net_u-net_f):.2f}R", CELLB, MUTED)])
-    t = table(["OPENED", "PAIR", "RESULT", "BY THE FILLS", "AT FULL SIZE", "DIFFERENCE"], rws,
+                P(sgn(net_u), CELLB, tone(net_u)), P(sgn(net_f - net_u), CELLB, MUTED)])
+    t = table(["OPENED", "PAIR", "RESULT", "PIPS KEPT", "AT FULL SIZE", "DIFFERENCE"], rws,
               [19*mm, 22*mm, 20*mm, 31*mm, 29*mm, 29*mm], aligns={3:"RIGHT", 4:"RIGHT", 5:"RIGHT"})
     t.setStyle(TableStyle([("LINEABOVE", (0,len(rws)), (-1,len(rws)), 0.8, RULE),
                            ("BACKGROUND", (0,len(rws)), (-1,len(rws)), BAND)]))
     A.append(t)
     A.append(Spacer(1, 6))
+    best = max(closed, key=lambda o: o["pips_full"] - o["pips_fills"])
     A.append(Paragraph(
-        "<b>By the fills</b> is what the account kept. The 14:30 AUD/USD ran to all three targets: the first "
-        "third came off at 1R, the second at 2R, the last at 3R, so the trade made 2R, not 3R. "
-        "<b>At full size</b> is how far the move went, as if the whole position had been carried to the "
-        "furthest level price reached - it is the convention behind the pip figures on the signals page. "
-        "Neither is wrong. The first is a statement about money, the second about the signal.", BODY))
+        "<b>PIPS KEPT</b> is what the account took out of the market. The position comes off in thirds, "
+        "one third at each target, so the thirds that left early stopped earning while the move carried "
+        "on. <b>AT FULL SIZE</b> ignores that and measures the whole distance to the furthest level "
+        "price reached - it is the convention behind the pip figures on the signals page. Neither is "
+        "wrong. The first is a statement about money, the second about the signal.", BODY))
     A.append(Paragraph(
-        "The 02:30 CHF/JPY is the clearest case: it banked its first target, then the remaining two thirds "
-        "were stopped back near the entry. At full size that reads +1.00R. What the position actually kept "
-        "was +0.35R.", BODY))
-
+        f"The {best['t']} {best['symbol']} is the widest gap today: it reached "
+        f"{sgn(best['pips_full'])} pips from entry, and the position kept "
+        f"{sgn(best['pips_fills'])}. The difference, {abs(best['pips_full']-best['pips_fills']):.1f} pips, "
+        f"is the part of the move that the thirds already taken off were no longer in.", BODY))
 
 # ── how to read it ──────────────────────────────────────────────────────
 A.append(Paragraph("Notes", H2))
 notes = [
     ("Spread is not deducted.",
-     f"Subtract your own. At one pip per trade across {len(closed)} closed trades on these stops, that is "
-     f"roughly {sum(1.0/o['stop_pips'] for o in closed):.2f}R off the day."),
-    ("R, not money.",
-     "R is the trade's result divided by the risk it took. Risk the same fraction of the account on every "
-     f"trade and the day's {sgn(net_f,2)} is that many times the fraction: at 1% a trade, about "
-     f"{net_f:+.2f}% before spread."),
+     f"Subtract your own. At one pip a trade across {len(closed)} closed trades that is {len(closed)} pips "
+     f"off the day, which would turn {sgn(net_f)} into {sgn(net_f - len(closed))}."),
+    ("Pips are a count, not an amount.",
+     "What a pip pays depends on the pair and on your lot size. These figures assume nothing about either, "
+     "so they say how far price went in your favour and not how much the account made. The equity curve on "
+     "the site answers the money question instead, by dividing each result by the risk that trade took."),
     ("Every signal is listed, including overlapping ones.",
      f"This is the complete record of what fired, not a one-position-at-a-time account. At {conc_at} "
      f"there were {concurrent} positions in the market at once, which needs {concurrent} times the margin "
