@@ -15,7 +15,8 @@
  * `configured: false` rather than an error, so the page can say "no history
  * yet" instead of showing a failure for a feature that simply is not set up.
  */
-import { countSignalsSince, isConfigured, lastRun, openTrades, recentSignals, signalStats } from '../server/db.mjs';
+import { countSignalsSince, getSetting, isConfigured, lastRun, openTrades, recentSignals, signalStats } from '../server/db.mjs';
+import { FREEZES_KEY, readFreezes } from '../server/settings.mjs';
 
 export const config = { api: { bodyParser: false } };
 
@@ -70,12 +71,27 @@ export default async function handler(req, res) {
       const sinceRaw = Number(url.searchParams.get('since'));
       const since = Number.isFinite(sinceRaw) && sinceRaw > 0 ? Math.floor(sinceRaw) : null;
 
-      const [open, run, recordedSince] = await Promise.all([
+      const [open, run, recordedSince, freezeRow] = await Promise.all([
         openTrades(),
         lastRun(),
         since === null ? Promise.resolve(null) : countSignalsSince(since),
+        getSetting(FREEZES_KEY).catch(() => null),
       ]);
-      return send(res, 200, { configured: true, open, lastScan: run, recordedSince }, 15);
+      /**
+       * The freeze windows, so the page can say the scanner is paused and
+       * why rather than looking broken.
+       *
+       * Only the ones still to come or running: a window that has ended is
+       * operator housekeeping, not news, and showing it would turn the
+       * banner into a log. Capped, because it is rendered on a public page
+       * and the note is free text somebody typed.
+       */
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const freezes = readFreezes(freezeRow)
+        .filter((w) => w.end > nowSeconds)
+        .slice(0, 6)
+        .map((w) => ({ start: w.start, end: w.end, ...(w.note ? { note: w.note } : {}) }));
+      return send(res, 200, { configured: true, open, lastScan: run, recordedSince, freezes }, 15);
     }
     if (url.searchParams.get('stats')) {
       return send(res, 200, { configured: true, stats: await signalStats() }, 30);

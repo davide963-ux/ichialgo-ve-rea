@@ -16,6 +16,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LastScan } from '../lib/scanHealth';
 
+/** A window the operator has paused the scanner for. Epoch seconds. */
+export interface FreezeNotice {
+  start: number;
+  end: number;
+  note?: string;
+}
+
 /** A trade still in the market, as the API returns it. */
 export interface ActiveSignal {
   id: string;
@@ -67,6 +74,11 @@ export interface ActiveState {
    * fetch every row of the day to produce it.
    */
   recordedToday: number | null;
+  /**
+   * Freeze windows still to come or running, as the operator set them.
+   * Empty when none are set; the banner decides what to say about them.
+   */
+  freezes: FreezeNotice[];
   reload: () => void;
 }
 
@@ -141,6 +153,7 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
   const [configured, setConfigured] = useState(true);
   const [lastScan, setLastScan] = useState<LastScan | null | undefined>(undefined);
   const [recordedToday, setRecordedToday] = useState<number | null>(null);
+  const [freezes, setFreezes] = useState<FreezeNotice[]>([]);
   const alive = useRef(true);
 
   const load = useCallback(async () => {
@@ -159,6 +172,7 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
         open?: Record<string, unknown>[];
         lastScan?: Record<string, unknown> | null;
         recordedSince?: number | null;
+        freezes?: unknown;
       };
       if (!alive.current) return;
       setConfigured(body.configured !== false);
@@ -173,6 +187,23 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
         setLastScan(body.lastScan ? toLastScan(body.lastScan) : null);
       }
       if (typeof body.recordedSince === 'number') setRecordedToday(body.recordedSince);
+      /**
+       * Only windows with both ends as finite numbers. The note is free
+       * text an operator typed and reaches a public page, so it is read as
+       * a string and capped here rather than trusted to be short.
+       */
+      if (Array.isArray(body.freezes)) {
+        setFreezes(
+          body.freezes
+            .map((raw) => raw as Record<string, unknown>)
+            .filter((w) => Number.isFinite(Number(w?.start)) && Number.isFinite(Number(w?.end)))
+            .map((w) => ({
+              start: Number(w.start),
+              end: Number(w.end),
+              ...(typeof w.note === 'string' && w.note ? { note: w.note.slice(0, 80) } : {}),
+            })),
+        );
+      }
     } catch {
       // Ambient chrome: a dropped poll is not worth telling anyone about.
     }
@@ -196,5 +227,5 @@ export function useActiveSignals(everyMs = 60_000): ActiveState {
     };
   }, [load, everyMs]);
 
-  return { signals, configured, lastScan, recordedToday, reload: load };
+  return { signals, configured, lastScan, recordedToday, freezes, reload: load };
 }

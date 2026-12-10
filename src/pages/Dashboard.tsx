@@ -23,6 +23,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { PushToggle } from '../components/PushToggle';
+import { FreezeNotice } from '../components/FreezeNotice';
 import { ForexTable } from '../components/ForexTable';
 import { MarketStatus } from '../components/MarketStatus';
 import { MetricCard } from '../components/MetricCard';
@@ -59,7 +60,7 @@ export function Dashboard() {
    * The system's own state: the same source as the header card, the history
    * page and the Telegram messages. One number per question, site-wide.
    */
-  const { signals: openTrades, configured: dbConfigured, recordedToday } = useActiveSignals();
+  const { signals: openTrades, configured: dbConfigured, recordedToday, freezes } = useActiveSignals();
   const [side, setSide] = useState<'all' | 'LONG' | 'SHORT'>('all');
   const now = useNow();
 
@@ -109,6 +110,10 @@ export function Dashboard() {
       </div>
 
       <ConnectionBanner />
+
+      {/* Says the scanner is standing aside for the news, so a quiet
+          period is not mistaken for a broken one. */}
+      <FreezeNotice freezes={freezes} />
 
       {/* Under the banner, above the numbers: it is an offer, not a control
           people need to find twice. Renders nothing at all on a browser that

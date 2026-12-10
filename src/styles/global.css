@@ -2571,3 +2571,54 @@ i.sim-full {
   font-size: var(--fs-xs);
   font-family: var(--font-num);
 }
+
+/* ═════════════════════ Freeze notice ═════════════════════ */
+
+/*
+ * Amber, not red: the scanner standing aside on purpose is not a fault.
+ * Red is reserved for things that are actually wrong, and spending it here
+ * would teach people to ignore it.
+ */
+.freeze-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 14px;
+  margin-bottom: 18px;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--text-2);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-glow);
+  border-radius: 12px;
+}
+
+.freeze-notice strong {
+  color: var(--text);
+}
+
+.freeze-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+/* Running right now: the dot pulses so it reads as a live state rather
+   than a note someone left. */
+.freeze-notice.is-active .freeze-dot {
+  animation: freeze-pulse 2s ease-in-out infinite;
+}
+
+@keyframes freeze-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .freeze-notice.is-active .freeze-dot {
+    animation: none;
+  }
+}
