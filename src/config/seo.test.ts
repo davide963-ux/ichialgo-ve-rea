@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import appSrc from '../App.tsx?raw';
+import vercelJson from '../../vercel.json?raw';
 import indexHtml from '../../index.html?raw';
 import { MAJOR_PAIRS, PAIRS, slugToPair } from './pairs';
 import { ADMIN, absoluteUrl, HOME, homeJsonLd, indexablePages, NOT_FOUND, pairSeo, SITE_URL } from './seo';
@@ -17,6 +18,33 @@ describe('seo', () => {
   it('lists every pair the scanner trades, plus home, the strategy, history, equity and the calculator', () => {
     expect(pages.map((p) => p.path)).toEqual(['/', '/strategy', ...PAIRS.map((p) => `/pair/${p.symbol.replace('/', '')}`), '/history', '/equity', '/calculator']);
     expect(PAIRS.length).toBe(MAJOR_PAIRS.length);
+  });
+
+  /**
+   * The bug this exists for: /equity shipped as a real page while
+   * vercel.json still carried a PERMANENT redirect sending it to the home
+   * page, from the months it was a dead route. The edge redirect fires
+   * before the file is ever served, so the page was unreachable in
+   * production and completely fine everywhere else — the dev server, the
+   * preview build and every test all route in the browser, where
+   * vercel.json does not exist.
+   */
+  it('does not redirect away from any page it asks search engines to index', () => {
+    const vercel = JSON.parse(vercelJson) as {
+      redirects?: { source: string; destination: string }[];
+      rewrites?: { source: string; destination: string }[];
+    };
+    const redirected = new Set((vercel.redirects ?? []).map((r) => r.source));
+    const paths = pages.map((p) => p.path).filter((p): p is string => p !== null);
+    for (const path of paths) {
+      expect(redirected.has(path), `${path} is in the sitemap AND redirected away`).toBe(false);
+    }
+    // And every redirect has to land somewhere that exists, not on another
+    // route that was quietly repurposed.
+    const known = new Set([...paths, '/']);
+    for (const r of vercel.redirects ?? []) {
+      expect(known.has(r.destination), `${r.source} redirects to ${r.destination}, which is not a page`).toBe(true);
+    }
   });
 
   it('gives every indexable page its own title and description', () => {

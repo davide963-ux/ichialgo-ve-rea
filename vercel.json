@@ -28,12 +28,7 @@
     },
     {
       "source": "/performance",
-      "destination": "/history",
-      "permanent": true
-    },
-    {
-      "source": "/equity",
-      "destination": "/",
+      "destination": "/equity",
       "permanent": true
     }
   ]
