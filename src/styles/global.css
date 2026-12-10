@@ -2564,3 +2564,10 @@ i.sim-full {
     font-size: var(--fs-xs);
   }
 }
+
+/* Both clocks on one row: the operator's, and the one the scanner uses. */
+.freeze-utc {
+  display: block;
+  font-size: var(--fs-xs);
+  font-family: var(--font-num);
+}
