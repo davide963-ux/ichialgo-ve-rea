@@ -169,8 +169,12 @@ describe('vercel.json routing', () => {
     expect(map).toEqual({
       '/backtest': ['/history', true],
       '/results': ['/history', true],
-      '/performance': ['/history', true],
-      '/equity': ['/', true],
+      // /performance always meant the equity curve; it pointed at /history
+      // only because no such page existed yet. /equity is NOT in here any
+      // more — it is a real page, and the redirect that remained made it
+      // unreachable in production. See seo.test.ts, which now forbids
+      // redirecting away from anything in the sitemap.
+      '/performance': ['/equity', true],
     });
   });
 
