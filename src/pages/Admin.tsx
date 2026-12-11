@@ -35,6 +35,7 @@ import { useSeo } from '../hooks/useSeo';
 import { Simulator } from '../components/Simulator';
 import { EntrySwitches } from '../components/EntrySwitches';
 import { PushAdmin } from '../components/PushAdmin';
+import { SessionBreakdown } from '../components/SessionBreakdown';
 import { Backtest } from '../components/Backtest';
 import { FreezeWindows } from '../components/FreezeWindows';
 
@@ -96,7 +97,7 @@ export function Admin() {
   const [token, setToken] = useState(readToken);
   const [draftToken, setDraftToken] = useState('');
   const { signals: open, configured, reload } = useActiveSignals();
-  const history = useSignalHistory(300);
+  const history = useSignalHistory(1000);
   const now = useNow(30_000);
 
   const signedIn = token.length > 0;
@@ -168,6 +169,7 @@ export function Admin() {
           <FreezeWindows token={token} />
           <PushAdmin token={token} />
           <Backtest token={token} />
+          <SessionBreakdown signals={history.signals} />
           <ResultsImage signals={history.signals} />
           <Simulator signals={history.signals} />
         </>

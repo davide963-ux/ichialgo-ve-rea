@@ -2803,3 +2803,66 @@ i.sim-full {
     gap: 8px 16px;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════
+   Session breakdown — admin
+   ═══════════════════════════════════════════════════════════ */
+.session-row.on {
+  background: var(--mint-soft);
+}
+
+.session-row.no-trades td {
+  opacity: 0.55;
+}
+
+/* The boundary under the name, so a reader can check what was counted
+   without going to the source. */
+.session-hours {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  border-bottom: 1px dotted var(--line-strong);
+}
+
+.link-button:hover:not(:disabled) {
+  color: var(--mint);
+  border-bottom-color: var(--mint);
+}
+
+.link-button[aria-pressed='true'] {
+  color: var(--mint);
+  font-weight: 600;
+}
+
+.link-button:disabled {
+  cursor: default;
+  color: var(--muted);
+  border-bottom-color: transparent;
+}
+
+.session-total td {
+  border-top: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--panel-2) 70%, transparent);
+}
+
+.session-note {
+  font-size: 0.82rem;
+  line-height: 1.5;
+  max-width: 76ch;
+}
+
+.session-detail-head {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+}
