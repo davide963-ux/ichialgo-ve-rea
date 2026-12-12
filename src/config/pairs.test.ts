@@ -1,36 +1,47 @@
 /**
- * The pair registry: what is scanned, what is only remembered.
+ * The pair registry: what is scanned, and what a dropped pair must do.
  */
 import { describe, expect, it } from 'vitest';
-import { PAIRS, RETIRED_PAIRS, getPair, isTraded, pairToSlug, slugToPair } from './pairs';
+import { PAIRS, getPair, isTraded, pairToSlug, slugToPair } from './pairs';
 
 /**
- * Dropping a pair must not take its results off the site.
+ * A pair that has been dropped is gone from everywhere at once.
  *
- * USD/CAD went first and nobody noticed that /pair/USDCAD had started
- * answering "not in the pair list" — a page of real, closed trades made
- * unreachable by a one-line config change. RETIRED_PAIRS is what stops that
- * happening again.
+ * There used to be a RETIRED_PAIRS list that kept USD/CAD and USD/CHF
+ * resolvable after they were delisted, so their history pages still
+ * rendered. Migration 0016 deleted their rows and the list went with them:
+ * the pages had nothing left to show, and every published total was being
+ * dragged down by two pairs nobody trades.
+ *
+ * What must NOT break is a pair delisted while it still holds an open
+ * trade. That does not depend on the registry at all — getPair falls back
+ * to makePair, and the scanner resolves every symbol with an open position
+ * rather than only the ones it scans.
  */
-describe('pairs the scanner has stopped trading', () => {
-  it('keeps them out of the scanner', () => {
+describe('a pair that has been dropped', () => {
+  const dropped = ['USD/CAD', 'USD/CHF'];
+
+  it('is out of the scanner', () => {
     const scanned = PAIRS.map((p) => p.symbol);
-    for (const { symbol } of RETIRED_PAIRS) {
-      expect(scanned, `${symbol} is retired but still scanned`).not.toContain(symbol);
+    for (const symbol of dropped) {
+      expect(scanned, `${symbol} was dropped but is still scanned`).not.toContain(symbol);
     }
   });
 
-  it('still resolves their slugs, so their history stays reachable', () => {
-    expect(slugToPair('USDCHF')).toBe('USD/CHF');
-    expect(slugToPair('USDCAD')).toBe('USD/CAD');
+  it('no longer resolves its slug, so the page 404s instead of rendering empty', () => {
+    expect(slugToPair('USDCHF')).toBeUndefined();
+    expect(slugToPair('USDCAD')).toBeUndefined();
   });
 
-  it('still describes them correctly', () => {
+  it('is still DESCRIBED correctly, which is what resolves an open trade on it', () => {
+    // getPair falls back to makePair for anything not registered, so a
+    // position left open on a delisted pair can still be priced and closed.
     expect(getPair('USD/CHF')).toMatchObject({ base: 'USD', quote: 'CHF', digits: 5 });
+    expect(getPair('USD/CAD')).toMatchObject({ base: 'USD', quote: 'CAD', digits: 5 });
   });
 
-  it('says which pairs are actually traded', () => {
-    expect(isTraded('USD/CHF')).toBe(false);
+  it('is not traded', () => {
+    for (const symbol of dropped) expect(isTraded(symbol)).toBe(false);
     expect(isTraded('EUR/USD')).toBe(true);
   });
 
@@ -39,8 +50,8 @@ describe('pairs the scanner has stopped trading', () => {
     expect(slugToPair('XXXYYY')).toBeUndefined();
   });
 
-  it('round-trips every known slug', () => {
-    for (const p of [...PAIRS, ...RETIRED_PAIRS]) {
+  it('round-trips every slug that IS registered', () => {
+    for (const p of PAIRS) {
       expect(slugToPair(pairToSlug(p.symbol))).toBe(p.symbol);
     }
   });

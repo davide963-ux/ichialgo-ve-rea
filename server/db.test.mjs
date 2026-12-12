@@ -1024,6 +1024,113 @@ run('wiping the stored signals', () => {
 });
 
 /**
+ * 0016 removes two delisted pairs from the record.
+ *
+ * It is the second migration that changes DATA rather than shape, and the
+ * riskier of the two: 0008 emptied the table outright, where this one has to
+ * delete SOME rows and leave the rest exactly as they were. A WHERE clause
+ * that is wrong in either direction is silent — too wide and the live book
+ * goes with it, too narrow and the figures it was meant to fix do not move.
+ */
+run('dropping the retired pairs', () => {
+  let pool;
+  let restore;
+  const env = { DATABASE_URL: URL_ };
+
+  const row = (over = {}) => ({
+    id: 'x',
+    strategy: 'ichimoku',
+    symbol: 'EUR/USD',
+    timeframe: '30M',
+    bar_time: 1_700_000_000,
+    detected_at: 1_700_000_060,
+    source: 'candle',
+    kumo: 'above',
+    kijun: 1.0998,
+    distance_pips: 2,
+    range_pips: 75,
+    direction: 'LONG',
+    entry: 1.1,
+    stop_loss: 1.097,
+    take_profit: 1.106,
+    targets: [1.102, 1.104, 1.106],
+    stop_pips: 30,
+    result: 'tp1',
+    ...over,
+  });
+
+  const read = (name) => readFileSync(join(migrationsDir, name), 'utf8');
+  const DROP = '0016_drop_retired_pairs.sql';
+  const chain = (includeDrop) =>
+    readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql') && (includeDrop || f !== DROP))
+      .sort()
+      .map((name) => ({ name, text: read(name) }));
+
+  beforeAll(async () => {
+    pool = await createSchemaPool(URL_, 'test_drop_pairs');
+    restore = setDriver(() => pgDriver(pool));
+  });
+
+  afterAll(async () => {
+    if (restore) setDriver(restore);
+    resetClient();
+    await pool?.end();
+  });
+
+  it('removes both delisted pairs and leaves every other row untouched', async () => {
+    await migrate(chain(false), env);
+    await recordSignals(
+      [
+        row({ id: 'cad', symbol: 'USD/CAD', bar_time: 1_700_000_100 }),
+        row({ id: 'chf', symbol: 'USD/CHF', bar_time: 1_700_000_200 }),
+        row({ id: 'eur', symbol: 'EUR/USD', bar_time: 1_700_000_300 }),
+        row({ id: 'jpy', symbol: 'USD/JPY', bar_time: 1_700_000_400 }),
+        row({ id: 'chfjpy', symbol: 'CHF/JPY', bar_time: 1_700_000_500 }),
+      ],
+      env,
+    );
+    expect(await recentSignals({}, env)).toHaveLength(5);
+
+    const ran = await migrate(chain(true), env);
+    expect(ran).toEqual([DROP]);
+
+    const left = (await recentSignals({}, env)).map((r) => r.symbol).sort();
+    expect(left).toEqual(['CHF/JPY', 'EUR/USD', 'USD/JPY']);
+  });
+
+  it('does not take CHF/JPY with them, which only looks like one of the two', async () => {
+    // 'USD/CHF' and 'CHF/JPY' share three letters; a LIKE '%CHF%' would eat
+    // the pair that REPLACED USD/CHF.
+    expect((await recentSignals({}, env)).map((r) => r.id)).toContain('chfjpy');
+  });
+
+  it('keeps a copy, so the decision can be taken back', async () => {
+    const kept = await pool.query('select id, symbol from signals_retired_pairs_2026_12_12 order by id');
+    expect(kept.rows.map((r) => r.id)).toEqual(['cad', 'chf']);
+    expect(kept.rows.map((r) => r.symbol).sort()).toEqual(['USD/CAD', 'USD/CHF']);
+  });
+
+  /**
+   * A delisted pair can still hold a live position. Deleting that row would
+   * strand it: the scanner resolves against the row, so with the row gone
+   * nothing would ever close the trade or tell the group how it ended.
+   */
+  it('leaves an OPEN trade on a dropped pair alone', async () => {
+    await recordSignals([row({ id: 'cad-open', symbol: 'USD/CAD', bar_time: 1_700_000_600, result: 'open' })], env);
+    // Re-running is a no-op, so prove the guard by applying the file itself.
+    await pool.query(read(DROP));
+    const open = (await openTrades(env)).map((t) => t.id);
+    expect(open).toContain('cad-open');
+  });
+
+  it('never runs a second time', async () => {
+    const again = await migrate(chain(true), env);
+    expect(again, 'the drop must not re-apply').toEqual([]);
+  });
+});
+
+/**
  * Scan errors reach a public page, so they are scrubbed and shortened on
  * the way out. The point is a reason a person can act on, without a key
  * ever riding along with it.
