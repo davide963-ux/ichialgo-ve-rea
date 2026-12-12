@@ -57,19 +57,55 @@ describe('a pair that has been dropped', () => {
   });
 });
 
-describe('CHF/JPY, the first pair with no USD leg', () => {
-  it('is scanned', () => {
-    expect(PAIRS.map((p) => p.symbol)).toContain('CHF/JPY');
+describe('the yen crosses', () => {
+  const crosses = ['CHF/JPY', 'GBP/JPY', 'AUD/JPY'];
+
+  it('are scanned', () => {
+    for (const symbol of crosses) expect(PAIRS.map((p) => p.symbol)).toContain(symbol);
   });
 
-  /** A yen quote means three decimals and a 0.01 pip — derived, not listed. */
-  it('is quoted like a yen pair', () => {
+  /**
+   * Three decimals and a 0.01 pip, derived from the quote currency rather
+   * than listed anywhere. This is the whole reason adding a yen cross needs
+   * no code: get it wrong and every stop on the pair is out by a factor of
+   * a hundred.
+   */
+  it('are quoted like yen pairs, which nothing had to be told', () => {
     expect(getPair('CHF/JPY')).toMatchObject({ base: 'CHF', quote: 'JPY', digits: 3 });
+    expect(getPair('GBP/JPY')).toMatchObject({ base: 'GBP', quote: 'JPY', digits: 3 });
+    expect(getPair('AUD/JPY')).toMatchObject({ base: 'AUD', quote: 'JPY', digits: 3 });
   });
 
-  it('replaced USD/CHF rather than being added alongside it', () => {
+  /**
+   * A cross has no USD leg, so the calculator cannot read its pip value off
+   * the entry price — it converts through USD/<quote>. For all three that
+   * is USD/JPY, so USD/JPY has to stay scanned for the calculator to price
+   * any of them.
+   */
+  it('can all be priced, because USD/JPY is still scanned', () => {
+    expect(PAIRS.map((p) => p.symbol)).toContain('USD/JPY');
+  });
+
+  it('did not bring USD/CHF back with them', () => {
+    expect(PAIRS.map((p) => p.symbol)).not.toContain('USD/CHF');
+  });
+});
+
+describe('the scanned universe', () => {
+  it('is the eight pairs, with no duplicates', () => {
     const scanned = PAIRS.map((p) => p.symbol);
-    expect(scanned).not.toContain('USD/CHF');
-    expect(scanned).toHaveLength(6);
+    expect(scanned).toHaveLength(8);
+    expect(new Set(scanned).size).toBe(8);
+  });
+
+  /**
+   * One Twelve Data request per pair per run, against six free keys worth
+   * 48 credits a minute. The per-minute ceiling is the one a single scan can
+   * hit on its own, so it is the one asserted here.
+   */
+  it('fits one scan inside the per-minute credit budget', () => {
+    const KEYS = 6;
+    const PER_MINUTE_PER_KEY = 8;
+    expect(PAIRS.length).toBeLessThanOrEqual(KEYS * PER_MINUTE_PER_KEY);
   });
 });

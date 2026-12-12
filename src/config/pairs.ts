@@ -47,11 +47,39 @@ export function makePair(symbol: string): PairConfig {
 export const MAJOR_PAIRS: PairConfig[] = [
   'EUR/USD',
   'GBP/USD',
-  'USD/JPY',
-  'CHF/JPY',
   'AUD/USD',
   'NZD/USD',
+  'USD/JPY',
+  'CHF/JPY',
+  'GBP/JPY',
+  'AUD/JPY',
 ].map(makePair);
+
+/**
+ * GBP/JPY and AUD/JPY were added on 2026-12-12, taking the scanner from six
+ * pairs to eight. Nothing needed changing for either: makePair reads the
+ * quote currency, so both are quoted to three decimals with a 0.01 pip, and
+ * the calculator prices a JPY cross through USD/JPY, which is scanned. Both
+ * are served by Twelve Data under these exact symbols and by Yahoo as
+ * GBPJPY=X and AUDJPY=X, which is the generic slug-plus-"=X" shape.
+ *
+ * WHAT THIS COSTS, SINCE IT IS THE REAL CONSTRAINT
+ *
+ * The scanner makes one request per pair per run against the Twelve Data
+ * key pool: six free keys at 8 credits a minute and 800 a day each, so 48 a
+ * minute and 4800 a day. Eight pairs on the five-minute cron is about 2300
+ * credits a day and eight in any one minute — inside both, with the daily
+ * figure at roughly half. Another two pairs would still fit; a fourth pair
+ * added without checking would not necessarily.
+ *
+ * WHAT TO WATCH
+ *
+ * Half the book is now yen: USD/JPY, CHF/JPY, GBP/JPY, AUD/JPY. One move in
+ * the yen can put four positions on the same side at once, which the
+ * one-trade-per-pair rule does nothing about — it caps exposure per pair,
+ * not per currency. Worth watching in the session breakdown before adding
+ * any more of them.
+ */
 
 /**
  * Extra pairs — append here to extend the scanner, e.g.

@@ -10,6 +10,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { FETCH_BARS, WINDOW_DAYS, runBacktest } from './backtest.mjs';
+import { PAIRS } from './strategy.bundle.mjs';
+
+/**
+ * The stub below answers for every pair, so each of these counts is "one
+ * per scanned pair". Derived rather than written as a number: it was 6, and
+ * adding GBP/JPY and AUD/JPY broke five tests that were asserting the size
+ * of the pair list by accident while meaning to assert the arithmetic.
+ */
+const N = PAIRS.length;
 
 const source = readFileSync(new URL('./backtest.mjs', import.meta.url), 'utf8');
 
@@ -143,8 +152,8 @@ describe('runBacktest', () => {
       now: NOW,
       deps: deps({ analyseIchimoku, resolveOpenTrade }),
     });
-    // Six pairs share the stub, so one in-window signal each.
-    expect(out.overall.trades).toBe(6);
+    // Every pair shares the stub, so one in-window signal each.
+    expect(out.overall.trades).toBe(N);
   });
 
   it('leaves out a bar that has not closed yet', async () => {
@@ -170,7 +179,7 @@ describe('runBacktest', () => {
       now: NOW,
       deps: deps({ analyseIchimoku, resolveOpenTrade: () => null }),
     });
-    expect(out.open).toBe(6);
+    expect(out.open).toBe(N);
     expect(out.overall.trades).toBe(0);
   });
 
@@ -185,9 +194,10 @@ describe('runBacktest', () => {
       now: NOW,
       deps: deps({ analyseIchimoku, resolveOpenTrade: () => ({ done: true, result: 'tp1', resultPips: 20 }) }),
     });
-    expect(out.byEntry.breakout.trades).toBe(6);
-    expect(out.byEntry.pullback.trades).toBe(6);
-    expect(out.overall.trades).toBe(12);
+    expect(out.byEntry.breakout.trades).toBe(N);
+    expect(out.byEntry.pullback.trades).toBe(N);
+    // Two entries per pair in this stub.
+    expect(out.overall.trades).toBe(2 * N);
   });
 
   it('counts a stop as a loss and a break-even as neither', async () => {
@@ -197,13 +207,13 @@ describe('runBacktest', () => {
       entries: { breakout: true, pullback: true }, now: NOW,
       deps: deps({ analyseIchimoku, resolveOpenTrade: () => ({ done: true, result: 'sl', resultPips: -20 }) }),
     });
-    expect(sl.overall.losses).toBe(6);
+    expect(sl.overall.losses).toBe(N);
     expect(sl.overall.wins).toBe(0);
     const be = await runBacktest({
       entries: { breakout: true, pullback: true }, now: NOW,
       deps: deps({ analyseIchimoku, resolveOpenTrade: () => ({ done: true, result: 'be', resultPips: 1 }) }),
     });
-    expect(be.overall.scratches).toBe(6);
+    expect(be.overall.scratches).toBe(N);
     expect(be.overall.losses).toBe(0);
   });
 
@@ -220,7 +230,8 @@ describe('runBacktest', () => {
     expect(out.ok).toBe(true);
     expect(out.errors).toHaveLength(1);
     expect(out.errors[0]).toContain('429');
-    expect(Object.keys(out.byPair)).toHaveLength(5);
+    // One pair failed; the rest still reported.
+    expect(Object.keys(out.byPair)).toHaveLength(N - 1);
   });
 
   it('is not ok when every pair failed', async () => {
