@@ -160,3 +160,83 @@ export function validateFreezes(input, now = Date.now()) {
 export function frozenAt(windows, atSeconds) {
   return (Array.isArray(windows) ? windows : []).find((w) => atSeconds >= w.start && atSeconds < w.end) ?? null;
 }
+
+/**
+ * THE NIGHTLY ROLLOVER BLACKOUT
+ *
+ * No new trade is recorded in the hour the daily rollover falls in, because
+ * the spread blows out across it. A signal taken there is quoted at a price
+ * nobody could have got: the ticket says the bar's close and the fill would
+ * be several pips worse on entry and several worse again on the way out, on
+ * a strategy whose median stop is around 20 pips.
+ *
+ * WHY IT IS ANCHORED TO NEW YORK AND NOT TO A WALL CLOCK
+ *
+ * The spread widens because the trading day rolls at 17:00 in New York —
+ * desks square up, liquidity goes, positions are swapped overnight. That
+ * instant is 22:00 UTC in winter and 21:00 UTC in summer, because New York
+ * keeps daylight saving.
+ *
+ * Asked for as "23:00 to 00:00 my time", and in Tirane that is the same
+ * hour for about 49 weeks of the year: Europe and the US both keep daylight
+ * saving and both move by an hour, so the six-hour gap between the two
+ * zones holds through the summer.
+ *
+ * It comes apart only in the fortnight either side, because the two move on
+ * DIFFERENT DATES — the US on the second Sunday of March and the first of
+ * November, the EU on the last Sunday of March and of October. In 2027 the
+ * window reads 23:00 Tirane all year except 14-27 March and 31 October to 6
+ * November, when it reads 22:00. In those three weeks it is still on the
+ * rollover and a 23:00 local window would be the thing that had drifted —
+ * which is the whole reason it is anchored here and not to a wall clock.
+ *
+ * It is NOT an operator freeze. Those are typed in each morning against the
+ * day's calendar and expire; this one is a property of the market and is
+ * always on, so it lives in code rather than in the settings table.
+ */
+export const ROLLOVER_ZONE = 'America/New_York';
+/** Inclusive start, exclusive end, on that zone's clock. 17:00 to 18:00. */
+export const ROLLOVER_FROM = 17;
+export const ROLLOVER_TO = 18;
+
+/** One formatter per zone: building one per call is the expensive part. */
+const HOUR_FORMATTERS = new Map();
+
+/**
+ * The hour of day in a zone, as a fraction.
+ *
+ * `hourCycle: 'h23'` and not `hour12: false` — the latter is specified to
+ * yield "24" for midnight in some implementations, which would read as an
+ * hour past the end of any window instead of the start of the day.
+ */
+function hourIn(atSeconds, zone) {
+  if (!Number.isFinite(atSeconds)) return null;
+  let fmt = HOUR_FORMATTERS.get(zone);
+  if (fmt === undefined) {
+    fmt = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    });
+    HOUR_FORMATTERS.set(zone, fmt);
+  }
+  const parts = fmt.formatToParts(new Date(atSeconds * 1000));
+  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? NaN);
+  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? NaN);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  return (h % 24) + m / 60;
+}
+
+/**
+ * The rollover window `atSeconds` falls in, shaped like an operator freeze
+ * so the scanner can report both the same way, or null.
+ *
+ * Half-open at the end, the same rule frozenAt uses: 18:00 in New York is
+ * out of the window, not in it.
+ */
+export function rolloverAt(atSeconds, zone = ROLLOVER_ZONE) {
+  const h = hourIn(atSeconds, zone);
+  if (h === null || h < ROLLOVER_FROM || h >= ROLLOVER_TO) return null;
+  return { from: `${ROLLOVER_FROM}:00`, to: `${ROLLOVER_TO}:00`, note: 'daily rollover — wide spread', rollover: true };
+}

@@ -24,6 +24,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { migrate, openTrades, putSetting, recentSignals, resetClient, setDriver } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
 import { runScan } from './scanner.mjs';
+import { rolloverAt } from './settings.mjs';
 
 const URL_ = process.env.TEST_DATABASE_URL;
 const run = URL_ ? describe : describe.skip;
@@ -779,6 +780,49 @@ run('runScan end to end', () => {
     it('reports zero frozen when no window is set', async () => {
       const { out } = await scanAll();
       expect(out.frozen).toBe(0);
+    });
+
+    /**
+     * THE NIGHTLY ROLLOVER.
+     *
+     * Same gate, but nobody types it in: the hour from 17:00 New York is
+     * refused every day because the spread is too wide there for the
+     * published ticket to be a price anyone could get. It rides the freeze
+     * machinery, so what is worth asserting end to end is that the scanner
+     * really consults it and counts it apart from an operator's window.
+     */
+    it('counts the rollover separately from an operator freeze', async () => {
+      const { out } = await scanAll();
+      expect(out, 'the run summary must report the rollover').toHaveProperty('rollover');
+      // The fixture's bars do not fall in the rollover hour, so a clean run
+      // reports none - which is also what proves the counter is not simply
+      // counting every frozen row.
+      expect(out.rollover).toBe(0);
+      expect(out.frozen).toBe(0);
+    });
+
+    it('refuses a bar that closed in the rollover hour, with no window set', async () => {
+      /**
+       * The fixture produces 194 signals and exactly four of them close
+       * inside the rollover hour. This is the first, at bar index 1219 —
+       * 2026-02-13 21:00 UTC, closing 22:00, which is 17:00 in New York.
+       * Named rather than searched for, so the test fails loudly if the
+       * fixture or the detector changes underneath it.
+       */
+      const ROLLOVER_BAR = Date.parse('2026-02-13T21:00:00Z') / 1000;
+      expect(rolloverAt(ROLLOVER_BAR + 3600), 'the chosen bar must be in the window').not.toBeNull();
+
+      await pool.query('truncate signals, scanner_runs restart identity');
+      window = { from: 0, to: 1230 };
+      const out = await runScan({ env });
+      const rows = await recentSignals({ limit: 500 }, env);
+
+      expect(out.rollover, 'the run must count what the rollover refused').toBeGreaterThan(0);
+      expect(rows.length, 'other signals must still get through').toBeGreaterThan(0);
+      expect(rows.map((r) => Number(r.bar_time))).not.toContain(ROLLOVER_BAR);
+      // And nothing else slipped past it either.
+      const slipped = rows.filter((r) => rolloverAt(Number(r.bar_time) + 3600) !== null);
+      expect(slipped.map((r) => r.id), 'recorded inside the rollover hour').toEqual([]);
     });
   });
 

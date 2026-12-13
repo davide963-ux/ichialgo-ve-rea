@@ -79,7 +79,7 @@ import {
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
 import { advanceTrade, armBreakEven, closeTrade, finishRun, getSetting, openTrades, recordSignals, startRun } from './db.mjs';
-import { ENTRIES_KEY, FREEZES_KEY, frozenAt, readEntries, readFreezes } from './settings.mjs';
+import { ENTRIES_KEY, FREEZES_KEY, frozenAt, readEntries, readFreezes, rolloverAt } from './settings.mjs';
 import { notify, telegramTextOf } from './notify.mjs';
 import { pushAll } from './push.mjs';
 
@@ -613,6 +613,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * have come apart, which is worth seeing in the run log.
    */
   let blockedByOpen = 0;
+  /** Of the frozen rows, the ones the nightly rollover refused. */
+  let rollover = 0;
   /** Signals refused because their bar closed inside a freeze window. */
   let frozen = 0;
   /**
@@ -851,9 +853,18 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
          * the trade it would have opened, so the pair can stay quiet for a
          * while afterwards.
          */
-        const freeze = frozenAt(freezes, row.bar_time + barSeconds);
+        /**
+         * Two reasons to stand aside, judged on the same instant and
+         * reported the same way: a window the operator typed in, and the
+         * nightly rollover, when the spread is too wide for the ticket to
+         * mean anything. The operator's window wins the label where both
+         * apply, because that is the one somebody chose.
+         */
+        const closesAt = row.bar_time + barSeconds;
+        const freeze = frozenAt(freezes, closesAt) ?? rolloverAt(closesAt);
         if (freeze) {
           frozenRows.push({ row, freeze });
+          if (freeze.rollover === true) rollover += 1;
           continue;
         }
         if (stillOpen.length > 0 || admitted.length > 0) {
@@ -932,6 +943,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     advanced,
     armed,
     stale,
+    /** Refused because the spread is wide over the daily rollover. */
+    rollover,
     /** Refused because the operator froze that time. */
     frozen,
     entries,
