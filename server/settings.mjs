@@ -162,42 +162,46 @@ export function frozenAt(windows, atSeconds) {
 }
 
 /**
- * THE NIGHTLY ROLLOVER BLACKOUT
+ * THE QUIET HOURS
  *
- * No new trade is recorded in the hour the daily rollover falls in, because
- * the spread blows out across it. A signal taken there is quoted at a price
- * nobody could have got: the ticket says the bar's close and the fill would
- * be several pips worse on entry and several worse again on the way out, on
- * a strategy whose median stop is around 20 pips.
+ * No new trade is recorded in the last three hours of the New York day.
+ * Two reasons, and they stack:
+ *
+ *   The market thins out. London has been shut for hours, New York is
+ *   winding down, and the volume behind a 30-minute bar gets small enough
+ *   that the Ichimoku lines are reading noise. The signals that come out of
+ *   it are the ones the operator calls nonsense.
+ *
+ *   Then the spread blows out across the daily rollover at the end of it.
+ *   A signal taken there is quoted at a price nobody could have got: the
+ *   ticket says the bar's close and the fill is several pips worse on entry
+ *   and several worse again on the way out, against a median stop of about
+ *   20 pips.
  *
  * WHY IT IS ANCHORED TO NEW YORK AND NOT TO A WALL CLOCK
  *
- * The spread widens because the trading day rolls at 17:00 in New York —
- * desks square up, liquidity goes, positions are swapped overnight. That
- * instant is 22:00 UTC in winter and 21:00 UTC in summer, because New York
- * keeps daylight saving.
- *
- * Asked for as "23:00 to 00:00 my time", and in Tirane that is the same
- * hour for about 49 weeks of the year: Europe and the US both keep daylight
- * saving and both move by an hour, so the six-hour gap between the two
- * zones holds through the summer.
+ * Asked for as "21:00 to 00:00 my time", and in Tirane that is exactly
+ * 15:00 to 18:00 in New York, in winter and in summer alike: Europe and the
+ * US both keep daylight saving and both move by an hour, so the six-hour
+ * gap between the two zones holds all year.
  *
  * It comes apart only in the fortnight either side, because the two move on
  * DIFFERENT DATES — the US on the second Sunday of March and the first of
- * November, the EU on the last Sunday of March and of October. In 2027 the
- * window reads 23:00 Tirane all year except 14-27 March and 31 October to 6
- * November, when it reads 22:00. In those three weeks it is still on the
- * rollover and a 23:00 local window would be the thing that had drifted —
- * which is the whole reason it is anchored here and not to a wall clock.
+ * November, the EU on the last Sunday of March and of October. In those
+ * three weeks the window reads an hour earlier on the Tirane clock, and it
+ * is the local clock that has drifted off the market, not this.
+ *
+ * Anchoring here also keeps the end of the window pinned to the rollover,
+ * which is a fact about the market rather than about anybody's evening.
  *
  * It is NOT an operator freeze. Those are typed in each morning against the
- * day's calendar and expire; this one is a property of the market and is
- * always on, so it lives in code rather than in the settings table.
+ * day's calendar and expire; this one is always on, so it lives in code
+ * rather than in the settings table.
  */
-export const ROLLOVER_ZONE = 'America/New_York';
-/** Inclusive start, exclusive end, on that zone's clock. 17:00 to 18:00. */
-export const ROLLOVER_FROM = 17;
-export const ROLLOVER_TO = 18;
+export const QUIET_ZONE = 'America/New_York';
+/** Inclusive start, exclusive end, on that zone's clock. 15:00 to 18:00. */
+export const QUIET_FROM = 15;
+export const QUIET_TO = 18;
 
 /** One formatter per zone: building one per call is the expensive part. */
 const HOUR_FORMATTERS = new Map();
@@ -229,14 +233,14 @@ function hourIn(atSeconds, zone) {
 }
 
 /**
- * The rollover window `atSeconds` falls in, shaped like an operator freeze
- * so the scanner can report both the same way, or null.
+ * The quiet window `atSeconds` falls in, shaped like an operator freeze so
+ * the scanner can report both the same way, or null.
  *
  * Half-open at the end, the same rule frozenAt uses: 18:00 in New York is
  * out of the window, not in it.
  */
-export function rolloverAt(atSeconds, zone = ROLLOVER_ZONE) {
+export function quietAt(atSeconds, zone = QUIET_ZONE) {
   const h = hourIn(atSeconds, zone);
-  if (h === null || h < ROLLOVER_FROM || h >= ROLLOVER_TO) return null;
-  return { from: `${ROLLOVER_FROM}:00`, to: `${ROLLOVER_TO}:00`, note: 'daily rollover — wide spread', rollover: true };
+  if (h === null || h < QUIET_FROM || h >= QUIET_TO) return null;
+  return { from: `${QUIET_FROM}:00`, to: `${QUIET_TO}:00`, note: 'quiet hours — thin volume, wide spread', quiet: true };
 }

@@ -24,7 +24,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { migrate, openTrades, putSetting, recentSignals, resetClient, setDriver } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
 import { runScan } from './scanner.mjs';
-import { rolloverAt } from './settings.mjs';
+import { quietAt } from './settings.mjs';
 
 const URL_ = process.env.TEST_DATABASE_URL;
 const run = URL_ ? describe : describe.skip;
@@ -758,7 +758,9 @@ run('runScan end to end', () => {
       const { out, rows } = await scanAll();
 
       expect(rows.map((r) => r.id)).not.toContain(victim.id);
-      expect(out.frozen, 'the run must count what it froze').toBeGreaterThan(0);
+      // `frozen` counts every row a time window refused; `quiet` is the
+      // subset the automatic one took. The difference is the operator's.
+      expect(out.frozen - out.quiet, 'the run must count what the window froze').toBeGreaterThan(0);
     });
 
     it('leaves signals outside the window alone', async () => {
@@ -777,12 +779,12 @@ run('runScan end to end', () => {
       const { out, rows } = await scanAll();
 
       expect(rows.map((r) => r.id)).toContain(victim.id);
-      expect(out.frozen).toBe(0);
+      expect(out.frozen - out.quiet, 'no operator window applied').toBe(0);
     });
 
-    it('reports zero frozen when no window is set', async () => {
+    it('reports no operator freeze when no window is set', async () => {
       const { out } = await scanAll();
-      expect(out.frozen).toBe(0);
+      expect(out.frozen - out.quiet).toBe(0);
     });
 
     /**
@@ -794,38 +796,36 @@ run('runScan end to end', () => {
      * machinery, so what is worth asserting end to end is that the scanner
      * really consults it and counts it apart from an operator's window.
      */
-    it('counts the rollover separately from an operator freeze', async () => {
+    it('counts the quiet hours separately from an operator freeze', async () => {
       const { out } = await scanAll();
-      expect(out, 'the run summary must report the rollover').toHaveProperty('rollover');
-      // The fixture's bars do not fall in the rollover hour, so a clean run
-      // reports none - which is also what proves the counter is not simply
-      // counting every frozen row.
-      expect(out.rollover).toBe(0);
-      expect(out.frozen).toBe(0);
+      expect(out, 'the run summary must report the quiet hours').toHaveProperty('quiet');
+      // The fixture's first 300 bars do cross the quiet window, so this is
+      // not vacuous: the count is real and all of it is the automatic one.
+      expect(out.quiet).toBeGreaterThan(0);
+      expect(out.frozen).toBe(out.quiet);
     });
 
-    it('refuses a bar that closed in the rollover hour, with no window set', async () => {
+    it('refuses a bar that closed in the quiet hours, with no window set', async () => {
       /**
-       * The fixture produces 194 signals and exactly four of them close
-       * inside the rollover hour. This is the first, at bar index 1219 —
-       * 2026-02-13 21:00 UTC, closing 22:00, which is 17:00 in New York.
-       * Named rather than searched for, so the test fails loudly if the
-       * fixture or the detector changes underneath it.
+       * The fixture produces 194 signals. This one closes at 22:00 UTC on
+       * 2026-02-13, which is 17:00 in New York — inside the last three
+       * hours of the New York day. Named rather than searched for, so the
+       * test fails loudly if the fixture or the detector changes under it.
        */
-      const ROLLOVER_BAR = Date.parse('2026-02-13T21:00:00Z') / 1000;
-      expect(rolloverAt(ROLLOVER_BAR + 3600), 'the chosen bar must be in the window').not.toBeNull();
+      const QUIET_BAR = Date.parse('2026-02-13T21:00:00Z') / 1000;
+      expect(quietAt(QUIET_BAR + 3600), 'the chosen bar must be in the window').not.toBeNull();
 
       await pool.query('truncate signals, scanner_runs restart identity');
       window = { from: 0, to: 1230 };
       const out = await runScan({ env });
       const rows = await recentSignals({ limit: 500 }, env);
 
-      expect(out.rollover, 'the run must count what the rollover refused').toBeGreaterThan(0);
+      expect(out.quiet, 'the run must count what the quiet hours refused').toBeGreaterThan(0);
       expect(rows.length, 'other signals must still get through').toBeGreaterThan(0);
-      expect(rows.map((r) => Number(r.bar_time))).not.toContain(ROLLOVER_BAR);
+      expect(rows.map((r) => Number(r.bar_time))).not.toContain(QUIET_BAR);
       // And nothing else slipped past it either.
-      const slipped = rows.filter((r) => rolloverAt(Number(r.bar_time) + 3600) !== null);
-      expect(slipped.map((r) => r.id), 'recorded inside the rollover hour').toEqual([]);
+      const slipped = rows.filter((r) => quietAt(Number(r.bar_time) + 3600) !== null);
+      expect(slipped.map((r) => r.id), 'recorded inside the quiet hours').toEqual([]);
     });
   });
 
@@ -970,7 +970,17 @@ run('runScan end to end', () => {
       // The detector genuinely found several; only one was admitted.
       expect(out.detail['EUR/USD'].considered).toBeGreaterThan(2);
       expect(out.recorded).toBe(1);
-      expect(out.blockedByOpen).toBe(out.detail['EUR/USD'].considered - 1);
+      /**
+       * Every row the detector considered is accounted for exactly once:
+       * one admitted, some refused by the quiet hours (which are checked
+       * BEFORE the one-per-pair rule, so they never reach it), the rest
+       * blocked behind the open trade. Asserted as a sum rather than as a
+       * bare number so it stays honest when the gates change.
+       */
+      expect(out.recorded + out.quiet + out.stale + out.blockedByOpen).toBe(
+        out.detail['EUR/USD'].considered,
+      );
+      expect(out.blockedByOpen).toBeGreaterThan(0);
 
       const open = await openTrades(env);
       expect(open).toHaveLength(1);
