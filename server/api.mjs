@@ -39,6 +39,35 @@ import { YAHOO_REST_DEFAULT, YAHOO_UA, yahooUpstreamPath } from './yahoo.mjs';
 const TD_MISSING =
   'Set TWELVEDATA_API_KEY (or TWELVEDATA_API_KEYS with several comma-separated keys) in .env, then restart the server.';
 
+/**
+ * How long a response may be reused, and by whom.
+ *
+ * WHY THE IN-PROCESS CACHE WAS NOT ENOUGH
+ *
+ * `createResponseCache` lives in one serverless instance's memory. Vercel
+ * runs many instances and reclaims them constantly, so each new one starts
+ * cold: checked in production with the pool at 3,248 credits spent, the
+ * instance answering had hits 0, misses 0, stored 0. Every visitor was
+ * reaching Twelve Data.
+ *
+ * `s-maxage` moves the same decision to the CDN, which is shared by every
+ * instance and every visitor. A repeat inside the window is served at the
+ * edge and the function is never invoked, so it cannot cost a credit.
+ *
+ * `max-age=0` keeps the BROWSER out of it: the client meters its own
+ * credits and stamps "updated N ago" off the response it gets, and a
+ * browser-cached copy would make both of those lie.
+ *
+ * `stale-while-revalidate` lets the edge answer instantly from an expired
+ * copy while one request refreshes behind it, so a burst of visitors after
+ * the window closes still costs one fetch rather than a thundering herd.
+ */
+function cacheFor(res, ttlMs) {
+  if (!(ttlMs > 0)) return res.setHeader('Cache-Control', 'no-store');
+  const ttl = Math.floor(ttlMs / 1000);
+  return res.setHeader('Cache-Control', `public, max-age=0, s-maxage=${ttl}, stale-while-revalidate=${ttl}`);
+}
+
 function sendJson(res, status, body) {
   if (res.headersSent) return;
   res.statusCode = status;
@@ -88,7 +117,18 @@ export function readConfig(env) {
        * disable caching for that shape — useful when debugging a data issue,
        * expensive to leave off.
        */
-      quoteCacheMs: Math.max(0, Number(env.TWELVEDATA_QUOTE_CACHE_MS ?? 60_000) || 0),
+      /**
+       * Quotes. Raised from 60s, which was the same as the browser's poll
+       * interval and therefore saved a lone visitor nothing: every poll
+       * arrived after the entry had already expired. A TTL has to be
+       * LONGER than the poll to take requests off the provider at all.
+       *
+       * At 300s one visitor costs 8 credits every five minutes instead of
+       * every minute, and any number of concurrent visitors cost the same
+       * as one. Worst case, watched around the clock by everybody: ~2,300
+       * credits a day against a 4,800 pool, with the scanner's ~680 on top.
+       */
+      quoteCacheMs: Math.max(0, Number(env.TWELVEDATA_QUOTE_CACHE_MS ?? 300_000) || 0),
       seriesCacheMs: Math.max(0, Number(env.TWELVEDATA_SERIES_CACHE_MS ?? 900_000) || 0),
     },
     yahoo: {
@@ -111,6 +151,15 @@ export function createMarketDataApi(env = process.env) {
     perMinute: cfg.twelvedata.creditsPerMinute,
     perDay: cfg.twelvedata.creditsPerDay,
   });
+
+  /**
+   * One rule for both caches. The edge window and the in-process window
+   * have to be the same number or the two disagree about how stale a
+   * response may be, and which one you get depends on where it was served
+   * from — the kind of difference nobody can debug from the outside.
+   */
+  const tdTtlFor = (path) =>
+    path.startsWith('/quote') ? cfg.twelvedata.quoteCacheMs : cfg.twelvedata.seriesCacheMs;
 
   const tdCache = createResponseCache({
     quoteTtlMs: cfg.twelvedata.quoteCacheMs,
@@ -243,7 +292,12 @@ export function createMarketDataApi(env = process.env) {
 
     res.statusCode = payload.status;
     res.setHeader('Content-Type', payload.contentType);
-    res.setHeader('Cache-Control', 'no-store');
+    /**
+     * Only a 2xx is allowed to be reused. Caching a provider error would
+     * pin one bad minute to the edge for the whole window, which is the
+     * failure the in-process cache already refuses with `cacheable`.
+     */
+    cacheFor(res, payload.status >= 200 && payload.status < 300 ? tdTtlFor(path) : 0);
     // Visible in devtools, so a credit question can be answered by looking
     // rather than guessing: HIT means this response cost nothing.
     res.setHeader('X-TD-Cache', cached ? 'HIT' : 'MISS');
@@ -296,7 +350,7 @@ export function createMarketDataApi(env = process.env) {
 
     res.statusCode = payload.status;
     res.setHeader('Content-Type', payload.contentType);
-    res.setHeader('Cache-Control', 'no-store');
+    cacheFor(res, payload.status >= 200 && payload.status < 300 ? cfg.yahoo.cacheMs : 0);
     res.setHeader('X-Yahoo-Cache', cached ? 'HIT' : 'MISS');
     return res.end(payload.text);
   }
