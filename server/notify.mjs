@@ -79,7 +79,6 @@ const pipText = (v) => {
 };
 
 /** How the entry reads in a message. */
-const ENTRY_LABEL = { breakout: 'Kumo breakout', pullback: 'Kijun/Tenkan pullback' };
 
 /** A rule in the message's own width. */
 const RULE = '\u2501'.repeat(18);
@@ -120,22 +119,28 @@ export function riskReward(entry, stop, targets) {
   return `1:${r.toFixed(1).replace(/\.0$/, '')}`;
 }
 
-const dateOf = (barTime) =>
-  new Date(Number(barTime) * 1000).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
-
 /**
  * A new signal, in the template the group reads.
+ *
+ * JUST THE TICKET. It used to carry a banner, the timeframe, the
+ * risk/reward, the strategy name, the date and a risk warning, which is
+ * about twenty lines for six numbers — and on a phone the prices were
+ * below the fold while every word above them was the same on every signal.
+ * Anything that never changes from one message to the next is not
+ * information, it is furniture, and it was pushing the only part anyone
+ * acts on off the screen. What is left is the pair, the side, the entry,
+ * the stop and the three targets, then a rule to separate it from the
+ * next message.
+ *
+ * Nothing was LOST by cutting them: the timeframe and the entry type are
+ * on the history page, the risk/reward is 1:3 on every signal by
+ * construction, and the date is the message's own timestamp in Telegram.
  *
  * Deliberately PLAIN TEXT — no Markdown, no HTML parse_mode. Telegram
  * rejects a whole message whose markup it cannot parse, so a stray
  * underscore or asterisk in a future field would not garble the message, it
- * would silently fail to deliver it. The structure comes from emoji and
- * rules instead, which cannot fail that way.
+ * would silently fail to deliver it. The structure comes from emoji and the
+ * rule instead, which cannot fail that way.
  *
  * `row` is the database row shape built by `signalRow`, so this formats what
  * was actually STORED rather than what the detector said — if those ever
@@ -143,41 +148,23 @@ const dateOf = (barTime) =>
  */
 export function formatSignal(row) {
   const targets = Array.isArray(row.targets) ? row.targets : [];
-  const rr = riskReward(row.entry, row.stop_loss, targets);
 
   const lines = [
-    '\ud83d\udea8 FOREX SIGNAL',
-    '',
     `\ud83d\udcca Pair: ${row.symbol}`,
     `${markOf(row.direction)} Direction: ${sideOf(row.direction)}`,
-    `\u23f1 Timeframe: ${timeframeOf(row.timeframe)}`,
     '',
-    RULE,
-    '',
-    '\ud83c\udfaf ENTRY ZONE',
-    priceOf(row.symbol, row.entry),
-    '',
-    '\ud83d\uded1 STOP LOSS',
-    priceOf(row.symbol, row.stop_loss),
-    '',
+    `\ud83c\udfaf Entry: ${priceOf(row.symbol, row.entry)}`,
+    `\ud83d\uded1 Stop loss: ${priceOf(row.symbol, row.stop_loss)}`,
   ];
 
   if (targets.length > 0) {
-    lines.push('\ud83d\udcb0 TAKE PROFIT LEVELS');
+    lines.push('');
     targets.forEach((t, i) => {
       lines.push(`${MEDALS[i] ?? '\ud83c\udfaf'} TP${i + 1}: ${priceOf(row.symbol, t)}`);
     });
-    lines.push('');
   }
 
-  lines.push(RULE, '');
-  if (rr) lines.push('\u2696\ufe0f RISK/REWARD', rr, '');
-  lines.push(
-    `\ud83d\udccc Strategy: Ichimoku \u2014 ${ENTRY_LABEL[row.entry_type] ?? 'technical analysis'}`,
-    `\ud83d\udcc5 Date: ${dateOf(row.bar_time)}`,
-    '',
-    '\u26a0\ufe0f Manage your risk. Never risk more than you can afford to lose.',
-  );
+  lines.push('', RULE);
   return lines.join('\n');
 }
 

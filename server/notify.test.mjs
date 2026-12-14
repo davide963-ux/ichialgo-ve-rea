@@ -72,28 +72,48 @@ describe('priceOf', () => {
 });
 
 describe('formatSignal', () => {
-  it('follows the signal template, in order', () => {
-    const t = formatSignal(signalRow()).split('\n');
-    expect(t[0]).toBe('\u{1F6A8} FOREX SIGNAL');
-    expect(t).toContain('\u{1F4CA} Pair: EUR/USD');
-    expect(t).toContain('\u{1F7E2} Direction: BUY');
-    expect(t).toContain('\u23F1 Timeframe: M30');
-    expect(t).toContain('\u{1F3AF} ENTRY ZONE');
-    expect(t).toContain('\u{1F6D1} STOP LOSS');
-    expect(t).toContain('\u{1F4B0} TAKE PROFIT LEVELS');
+  it('is the ticket and nothing else, in order', () => {
+    const t = formatSignal(signalRow()).split('\n').filter((l) => l !== '');
+    expect(t).toEqual([
+      '\u{1F4CA} Pair: EUR/USD',
+      '\u{1F7E2} Direction: BUY',
+      '\u{1F3AF} Entry: 1.16941',
+      '\u{1F6D1} Stop loss: 1.16712',
+      '\u{1F947} TP1: 1.17170',
+      '\u{1F948} TP2: 1.17399',
+      '\u{1F949} TP3: 1.17628',
+      '\u2501'.repeat(18),
+    ]);
+  });
+
+  /**
+   * Everything that used to pad the message out. Each line was identical on
+   * every signal, so it carried no information and pushed the prices below
+   * the fold on a phone.
+   */
+  it('carries no banner, timeframe, risk/reward, strategy, date or disclaimer', () => {
+    const t = formatSignal(signalRow());
+    for (const gone of ['FOREX SIGNAL', 'Timeframe', 'RISK/REWARD', 'Strategy', 'Date:', 'Manage your risk']) {
+      expect(t, `${gone} must be gone`).not.toContain(gone);
+    }
+  });
+
+  it('ends with a separating rule, so two signals do not run together', () => {
+    const t = formatSignal(signalRow());
+    expect(t.endsWith('\u2501'.repeat(18))).toBe(true);
+    // And only one rule: there used to be two, bracketing the levels.
+    expect(t.split('\u2501'.repeat(18))).toHaveLength(2);
+  });
+
+  it('stays short enough to read without scrolling on a phone', () => {
+    const lines = formatSignal(signalRow()).split('\n');
+    expect(lines.length, 'was 20 lines for six numbers').toBeLessThanOrEqual(11);
   });
 
   it('reads BUY and SELL, not LONG and SHORT', () => {
     expect(formatSignal(signalRow())).toContain('Direction: BUY');
     expect(formatSignal(signalRow({ direction: 'short' }))).toContain('Direction: SELL');
     expect(formatSignal(signalRow({ direction: 'short' }))).toContain('\u{1F534}');
-  });
-
-  it("writes the timeframe the way a trader reads it", () => {
-    // Stored '30M' and '1H'; shown M30 and H1.
-    expect(formatSignal(signalRow({ timeframe: '30M' }))).toContain('Timeframe: M30');
-    expect(formatSignal(signalRow({ timeframe: '1H' }))).toContain('Timeframe: H1');
-    expect(formatSignal(signalRow({ timeframe: '4H' }))).toContain('Timeframe: H4');
   });
 
   it('carries every level needed to place the trade', () => {
@@ -116,18 +136,14 @@ describe('formatSignal', () => {
   it('has no risk/reward to state when the ticket is unusable', () => {
     expect(riskReward(1.1, 1.1, [1.102])).toBeNull();
     expect(riskReward(1.1, 1.099, [])).toBeNull();
-    expect(formatSignal(signalRow({ targets: [] }))).not.toContain('RISK/REWARD');
   });
 
-  it('names the entry that fired, in the strategy line', () => {
-    expect(formatSignal(signalRow())).toContain('Strategy: Ichimoku \u2014 Kijun/Tenkan pullback');
-    expect(formatSignal(signalRow({ entry_type: 'breakout' }))).toContain('Ichimoku \u2014 Kumo breakout');
-  });
-
-  it('dates the signal from its bar, in UTC', () => {
-    // Not the moment the message was built: a catch-up run must not date a
-    // signal to when it was noticed.
-    expect(formatSignal(signalRow({ bar_time: 1_796_083_200 }))).toContain('\u{1F4C5} Date: 1 Dec 2026');
+  it('still reads correctly with no targets at all', () => {
+    const t = formatSignal(signalRow({ targets: [] }));
+    expect(t).toContain('Entry: 1.16941');
+    expect(t).toContain('Stop loss: 1.16712');
+    expect(t).not.toContain('TP1');
+    expect(t.endsWith('\u2501'.repeat(18))).toBe(true);
   });
 
   it('quotes a yen signal in yen precision throughout', () => {
@@ -137,10 +153,6 @@ describe('formatSignal', () => {
     expect(t).toContain('155.420');
     expect(t).toContain('155.190');
     expect(t).not.toContain('155.42000');
-  });
-
-  it('closes with the risk warning', () => {
-    expect(formatSignal(signalRow())).toContain('Never risk more than you can afford to lose.');
   });
 
   it('contains no Markdown or HTML Telegram could reject', () => {

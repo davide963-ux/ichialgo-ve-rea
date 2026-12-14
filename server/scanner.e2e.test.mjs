@@ -565,7 +565,10 @@ run('runScan end to end', () => {
     expect(first.recorded).toBe(1);
     expect(first.notified).toEqual({ enabled: true, sent: first.recorded, failed: 0 });
     expect(sent).toHaveLength(first.recorded);
-    expect(sent[0]).toContain('FOREX SIGNAL');
+    // 'Stop loss:' is the entry message's own line - the break-even,
+    // target and closure messages all say something else, so it identifies
+    // an entry without depending on a banner the template no longer has.
+    expect(sent[0]).toContain('Stop loss:');
 
     sent.length = 0;
     const second = await runScan({ env: notifyEnv, now: Date.now() });
@@ -579,11 +582,11 @@ run('runScan end to end', () => {
      * event worth hearing about. What must NOT appear is a second entry
      * announcement — that is the re-announcement this design prevents.
      *
-     * Entry messages carry an 'entry <price>' line; resolutions carry
-     * 'closed at'. Splitting on that is what makes this assertion about
-     * re-announcement rather than about volume.
+     * An entry message is the only one with a 'Stop loss:' line;
+     * resolutions carry 'Closed at'. Splitting on that is what makes this
+     * assertion about re-announcement rather than about volume.
      */
-    const entriesAgain = sent.filter((m) => m.includes('FOREX SIGNAL'));
+    const entriesAgain = sent.filter((m) => m.includes('Stop loss:'));
     expect(entriesAgain).toEqual([]);
     // Everything it DOES say is about a trade moving on: a closure, or a
     // target banked on one still running. Neither re-announces an entry.
