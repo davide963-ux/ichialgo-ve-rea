@@ -96,6 +96,47 @@ const MEDALS = ['\ud83e\udd47', '\ud83e\udd48', '\ud83e\udd49'];
 const TF_LABEL = { '30M': 'M30', '1H': 'H1', '4H': 'H4', '1D': 'D1' };
 const timeframeOf = (tf) => TF_LABEL[tf] ?? String(tf ?? '');
 
+/**
+ * How long one bar lasts, so an age can start when the TRADE did.
+ *
+ * A row's `bar_time` is the bar's OPEN. The trade does not exist then: the
+ * signal fires when that bar CLOSES, and the entry on the published ticket
+ * is that closing price. Dating a trade from the open overstates its age by
+ * a whole bar before anything is even rounded.
+ *
+ * Kept local, mirroring TF_LABEL, rather than imported from the strategy
+ * bundle: this module has no imports and formatting a message should not
+ * be the thing that drags the detector into the notifier.
+ */
+const TF_SECONDS = { '30M': 1800, '1H': 3600, '4H': 14400, '1D': 86400 };
+
+/**
+ * How long ago, in words.
+ *
+ * ROUNDS DOWN, ALWAYS. The previous version rounded to the nearest hour,
+ * so 50 minutes read "1h ago" and anything under 30 minutes read "just
+ * now" — a trade published 20 minutes earlier was reported as an hour old,
+ * which is the kind of small wrongness that makes a reader doubt the
+ * figures beside it. Overstating an age is never the safe direction: it is
+ * the difference between "this just fired" and "this has been running a
+ * while", and people act on that.
+ *
+ * Minutes below the hour, because on a 30-minute strategy the first hour
+ * is where every decision happens.
+ */
+export function ageText(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return 'just now';
+  const minutes = Math.floor(s / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) {
+    const rest = minutes % 60;
+    return rest === 0 ? `${hours}h ago` : `${hours}h ${rest}m ago`;
+  }
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
 /** BUY / SELL rather than LONG / SHORT, which is how a signal reads. */
 const sideOf = (direction) => (String(direction).toUpperCase() === 'LONG' ? 'BUY' : 'SELL');
 const markOf = (direction) => (String(direction).toUpperCase() === 'LONG' ? '\ud83d\udfe2' : '\ud83d\udd34');
@@ -477,8 +518,10 @@ export function formatOpenTrades(trades, now = Date.now()) {
   for (const t of [...list].sort((a, b) => Number(a.bar_time) - Number(b.bar_time))) {
     const targets = Array.isArray(t.targets) ? t.targets : [];
     const hit = Number(t.targets_hit ?? 0) || 0;
-    const hours = Math.max(0, Math.round((nowSeconds - Number(t.bar_time)) / 3600));
-    const age = hours < 1 ? 'just now' : hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+    // From the bar's CLOSE: that is when the signal fired and when the
+    // published entry price was set, so it is when the trade began.
+    const openedAt = Number(t.bar_time) + (TF_SECONDS[t.timeframe] ?? 0);
+    const age = ageText(nowSeconds - openedAt);
 
     lines.push(`${markOf(t.direction)} ${t.symbol} · ${sideOf(t.direction)} · ${timeframeOf(t.timeframe)}`);
     lines.push(`🎯 Entry ${priceOf(t.symbol, t.entry)}  ·  🛑 Stop ${priceOf(t.symbol, t.break_even_stop ?? t.stop_loss)}`);

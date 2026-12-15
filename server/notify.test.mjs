@@ -15,7 +15,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
+  ageText,
   formatBreakEven,
+  formatOpenTrades,
   formatProgress,
   formatResolution,
   formatSignal,
@@ -339,5 +341,89 @@ describe('notify', () => {
     const fetch = vi.fn().mockRejectedValue(new Error('same reason'));
     const out = await notify(['a', 'b', 'c', 'd'], {}, { config: CFG, fetch });
     expect(out).toEqual({ enabled: true, sent: 0, failed: 4, errors: ['same reason'] });
+  });
+});
+
+/**
+ * How long a trade has been running, in the /open message.
+ *
+ * The bug this exists for: a GBP/USD signal published at 12:30 was
+ * reported by /open at 12:47 as "opened 1h ago". Two faults stacked. The
+ * age was measured from the bar's OPEN, which is half an hour before the
+ * trade exists, and then Math.round turned 0.84h into a whole hour. A
+ * trade twenty minutes old was announced as an hour old.
+ */
+describe('ageText', () => {
+  it('rounds DOWN, never up', () => {
+    // The old code rounded to the nearest hour, so this read "1h ago".
+    expect(ageText(50 * 60)).toBe('50 min ago');
+    expect(ageText(59 * 60 + 59)).toBe('59 min ago');
+    expect(ageText(119 * 60)).toBe('1h 59m ago');
+  });
+
+  it('counts in minutes below the hour, where a 30-minute strategy lives', () => {
+    expect(ageText(60)).toBe('1 min ago');
+    expect(ageText(17 * 60)).toBe('17 min ago');
+    // Under a minute is the only thing that is "just now".
+    expect(ageText(59)).toBe('just now');
+    expect(ageText(0)).toBe('just now');
+  });
+
+  it('gives hours and minutes together, so 2h20 is not "3h"', () => {
+    expect(ageText(2 * 3600)).toBe('2h ago');
+    expect(ageText(2 * 3600 + 20 * 60)).toBe('2h 20m ago');
+    expect(ageText(2 * 3600 + 59 * 60)).toBe('2h 59m ago');
+  });
+
+  it('switches to days after two of them', () => {
+    expect(ageText(47 * 3600)).toBe('47h ago');
+    expect(ageText(48 * 3600)).toBe('2d ago');
+    expect(ageText(72 * 3600)).toBe('3d ago');
+  });
+
+  it('never reports a negative age for a clock that disagrees', () => {
+    expect(ageText(-500)).toBe('just now');
+  });
+});
+
+describe('formatOpenTrades — the age of a trade', () => {
+  const at = (iso) => Math.floor(Date.parse(iso) / 1000);
+  const trade = (over = {}) => ({
+    symbol: 'GBP/USD', direction: 'SHORT', timeframe: '30M',
+    entry: 1.2826, stop_loss: 1.28375, break_even_stop: null, break_even_at: null,
+    targets: [1.28145, 1.2803, 1.27915], targets_hit: 0, banked_pips: null,
+    bar_time: at('2026-12-15T11:00:00Z'), ...over,
+  });
+
+  /**
+   * The exact case from the group: bar opens 11:00, closes 11:30, the
+   * signal is published, /open runs at 11:47.
+   */
+  it('dates a trade from its bar CLOSE, which is when it started', () => {
+    const text = formatOpenTrades([trade()], Date.parse('2026-12-15T11:47:00Z'));
+    expect(text).toContain('opened 17 min ago');
+    expect(text, 'the bug reported 47 minutes as an hour').not.toContain('1h ago');
+  });
+
+  it('is right the moment the bar closes, not half an hour later', () => {
+    const text = formatOpenTrades([trade()], Date.parse('2026-12-15T11:30:00Z'));
+    expect(text).toContain('opened just now');
+  });
+
+  it('reads the bar length from the timeframe, not a hardcoded 30 minutes', () => {
+    // A 4H bar opening at 08:00 closes at 12:00, so at 13:00 it is an hour old.
+    const text = formatOpenTrades(
+      [trade({ timeframe: '4H', bar_time: at('2026-12-15T08:00:00Z') })],
+      Date.parse('2026-12-15T13:00:00Z'),
+    );
+    expect(text).toContain('opened 1h ago');
+  });
+
+  it('falls back to the bar open for a timeframe it does not know', () => {
+    const text = formatOpenTrades(
+      [trade({ timeframe: '7M', bar_time: at('2026-12-15T11:00:00Z') })],
+      Date.parse('2026-12-15T11:47:00Z'),
+    );
+    expect(text).toContain('opened 47 min ago');
   });
 });
