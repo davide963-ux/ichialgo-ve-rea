@@ -184,22 +184,23 @@ describe('GET /api/td-rest/quote with a key pool', () => {
 });
 
 /**
- * EDGE CACHING.
+ * NO EDGE CACHING.
  *
- * The in-process cache lives in one serverless instance's memory, and Vercel
- * runs many and reclaims them constantly — checked in production with 3,248
- * credits spent, the instance answering the request reported hits 0, misses
- * 0, stored 0. Every visitor was reaching Twelve Data and spending a credit.
+ * It was added for a day and removed: the site is a live board, and an
+ * edge-held candle had the chart drawing a bar 9.6 minutes behind the
+ * market. These assertions exist so nobody puts it back without meaning
+ * to — an `s-maxage` here is invisible until somebody notices the prices
+ * are stale, which took a day the first time.
  *
- * `s-maxage` hands the same decision to the CDN, which every instance and
- * every visitor share, so what is asserted here is the header: get it wrong
- * and nothing anywhere caches, with no symptom until the credits are gone.
+ * The cost of being right is that each visitor pays for their own view.
+ * That is the trade the operator chose, and more keys are the answer to
+ * it rather than a shared cache.
  */
 describe('cache headers', () => {
   const CACHING = {
     TWELVEDATA_API_KEYS: 'aaaa1111',
-    TWELVEDATA_QUOTE_CACHE_MS: '300000',
-    TWELVEDATA_SERIES_CACHE_MS: '900000',
+    TWELVEDATA_QUOTE_CACHE_MS: '60000',
+    TWELVEDATA_SERIES_CACHE_MS: '120000',
   };
 
   const ok = (body = { close: '1.1' }) =>
@@ -207,51 +208,33 @@ describe('cache headers', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it('lets the CDN hold a quote, but never the browser', async () => {
+  it('tells every cache in the path to keep nothing, on a quote', async () => {
     vi.stubGlobal('fetch', ok());
     const api = createMarketDataApi(CACHING);
     const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
     expect(res.statusCode).toBe(200);
-    // max-age=0 keeps the browser revalidating: it meters its own credits
-    // and stamps "updated N ago" off what it gets back.
-    expect(res.headers['cache-control']).toBe('public, max-age=0, s-maxage=300, stale-while-revalidate=300');
+    expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  it('holds candles far longer, because a closed bar never changes', async () => {
+  it('keeps nothing on candles either, which is where the staleness showed', async () => {
     vi.stubGlobal('fetch', ok({ values: [] }));
     const api = createMarketDataApi(CACHING);
     const res = await call(api, '/api/td-rest/time_series?symbol=EUR/USD&interval=30min&outputsize=10');
-    expect(res.headers['cache-control']).toBe('public, max-age=0, s-maxage=900, stale-while-revalidate=900');
-  });
-
-  /**
-   * The failure that would hurt most: pinning a provider error to the edge
-   * for five minutes turns one bad moment into an outage nobody can clear.
-   */
-  it('never lets an error be cached', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      new Response(JSON.stringify(OUT_OF_CREDITS), { status: 200, headers: { 'content-type': 'application/json' } })));
-    const api = createMarketDataApi(CACHING);
-    const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-    expect(res.statusCode).toBe(429);
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  /**
-   * A refusal that is passed straight through, rather than caught as an
-   * exhausted key: Twelve Data answers an unknown symbol with a real 404.
-   * It reaches the same line a good response does, so the status check on
-   * that line is the only thing keeping it out of the edge cache.
-   */
-  it('never lets an upstream refusal be cached either', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () =>
-      new Response(JSON.stringify({ code: 404, message: 'symbol not found' }), {
-        status: 404, headers: { 'content-type': 'application/json' },
-      })));
-    const api = createMarketDataApi(CACHING);
-    const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-    expect(res.statusCode).toBe(404);
-    expect(res.headers['cache-control']).toBe('no-store');
+  it('never offers a shared cache any response, whatever the status', async () => {
+    for (const upstream of [
+      new Response(JSON.stringify({ close: '1.1' }), { status: 200, headers: { 'content-type': 'application/json' } }),
+      new Response(JSON.stringify({ code: 404, message: 'no such symbol' }), { status: 404, headers: { 'content-type': 'application/json' } }),
+      new Response(JSON.stringify(OUT_OF_CREDITS), { status: 200, headers: { 'content-type': 'application/json' } }),
+    ]) {
+      vi.stubGlobal('fetch', vi.fn(async () => upstream.clone()));
+      const api = createMarketDataApi(CACHING);
+      const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
+      expect(res.headers['cache-control'], `status ${res.statusCode}`).toBe('no-store');
+      expect(res.headers['cache-control']).not.toContain('s-maxage');
+    }
   });
 
   it('keeps the pool status uncacheable, because it is a live reading', async () => {
@@ -261,31 +244,71 @@ describe('cache headers', () => {
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
-  it('caches nothing at all when the TTL is switched off', async () => {
-    vi.stubGlobal('fetch', ok());
-    const api = createMarketDataApi({ ...CACHING, TWELVEDATA_QUOTE_CACHE_MS: '0' });
-    const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-    expect(res.headers['cache-control']).toBe('no-store');
-  });
-
   /**
-   * The edge window and the in-process window must be the same number. If
-   * they differ, how stale a response may be depends on where it was served
-   * from, which is undebuggable from outside.
+   * The in-process cache stays, bounded by these TTLs. It never reaches a
+   * browser, so it cannot make the board look stale beyond its window -
+   * and the window for candles is now the client's own refresh interval.
    */
-  it('gives the edge the same window the in-process cache uses', async () => {
-    vi.stubGlobal('fetch', ok());
-    const api = createMarketDataApi({ ...CACHING, TWELVEDATA_QUOTE_CACHE_MS: '120000' });
-    const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-    expect(res.headers['cache-control']).toContain('s-maxage=120');
+  it('holds a candle no longer than the browser would have waited anyway', async () => {
+    const fetchMock = ok({ values: [] });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = createMarketDataApi(CACHING);
+    const url = '/api/td-rest/time_series?symbol=EUR/USD&interval=30min&outputsize=10';
+    await call(api, url);
+    const second = await call(api, url);
+    // Served from memory, so the provider was asked once.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(second.headers['x-td-cache']).toBe('HIT');
+    // ...and still told the browser to keep nothing.
+    expect(second.headers['cache-control']).toBe('no-store');
   });
 
-  it('defaults the quote window to five minutes, longer than the browser poll', async () => {
-    // 60s was the old default and the same as the poll, so a lone visitor
-    // never hit it: every poll arrived after the entry had expired.
-    vi.stubGlobal('fetch', ok());
-    const api = createMarketDataApi({ TWELVEDATA_API_KEYS: 'aaaa1111' });
-    const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-    expect(res.headers['cache-control']).toContain('s-maxage=300');
+  it('defaults candles to two minutes, not the fifteen that showed on the chart', async () => {
+    // Asserted by behaviour, not by reading the number back: at the old
+    // 15-minute default the second call here would still be a HIT, and the
+    // chart would be drawing a bar a quarter of an hour behind the market.
+    vi.useFakeTimers();
+    try {
+      const fetchMock = ok({ values: [] });
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createMarketDataApi({ TWELVEDATA_API_KEYS: 'aaaa1111' });
+      const url = '/api/td-rest/time_series?symbol=EUR/USD&interval=30min&outputsize=10';
+
+      await call(api, url);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Inside two minutes: still served from memory.
+      vi.advanceTimersByTime(110_000);
+      await call(api, url);
+      expect(fetchMock, 'within the window it must not re-ask').toHaveBeenCalledTimes(1);
+
+      // Past two minutes: asked again, so the chart gets a fresh bar.
+      vi.advanceTimersByTime(20_000);
+      await call(api, url);
+      expect(fetchMock, 'past the window it must re-ask').toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defaults quotes to a minute, the browser\'s own poll interval', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = ok();
+      vi.stubGlobal('fetch', fetchMock);
+      const api = createMarketDataApi({ TWELVEDATA_API_KEYS: 'aaaa1111' });
+      const url = '/api/td-rest/quote?symbol=EUR/USD';
+
+      await call(api, url);
+      vi.advanceTimersByTime(50_000);
+      await call(api, url);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(20_000);
+      await call(api, url);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
