@@ -1089,6 +1089,70 @@ select.input {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
+/* The price table with the broker's widget beside it. The widget is a fixed
+   273px; the table takes the rest and spreads its rows to the same height. */
+.market-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 273px;
+  gap: 20px;
+}
+.market-row > .panel {
+  display: flex;
+  flex-direction: column;
+}
+.market-row .table-wrap {
+  flex: 1;
+}
+.market-row .table {
+  height: 100%;
+}
+.broker {
+  width: 273px;
+}
+.broker-box {
+  position: relative;
+  height: 480px;
+}
+.broker-box iframe {
+  display: block;
+  border: 0;
+  /* Their page is not a dark-scheme one, and a frame whose scheme differs
+     from ours is painted on white, which shows at its corners. */
+  color-scheme: light;
+}
+/* Our border colour over their white one. Their box ends 12px above the
+   frame's bottom edge. */
+.broker-box::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 12px;
+  border: 2px solid var(--line);
+  border-radius: 5px;
+  pointer-events: none;
+}
+.broker-logo {
+  position: absolute;
+  inset: 8px 60px auto;
+  height: 42px;
+  border-radius: var(--r-sm);
+}
+.broker-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-align: center;
+}
+/* No room for both: the widget goes to the end of the page, so it does not
+   stand between the prices and the signals. */
+@media (max-width: 1240px) {
+  .market-row {
+    display: contents;
+  }
+  .broker {
+    order: 1;
+    align-self: center;
+  }
+}
 .grid-side {
   display: grid;
   grid-template-columns: minmax(280px, 380px) minmax(0, 1fr);

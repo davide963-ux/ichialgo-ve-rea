@@ -21,6 +21,7 @@
  */
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { BrokerWidget } from '../components/BrokerWidget';
 import { ConnectionBanner } from '../components/ConnectionBanner';
 import { PushToggle } from '../components/PushToggle';
 import { FreezeNotice } from '../components/FreezeNotice';
@@ -150,13 +151,16 @@ export function Dashboard() {
         />
       </section>
 
-      <section className="panel">
-        <div className="panel-head">
-          <h2 className="panel-title">Forex market</h2>
-          <span className="panel-sub">Last updated: {formatAgo(lastContact, now)}</span>
-        </div>
-        <ForexTable timeframe={timeframe} />
-      </section>
+      <div className="market-row">
+        <section className="panel">
+          <div className="panel-head">
+            <h2 className="panel-title">Forex market</h2>
+            <span className="panel-sub">Last updated: {formatAgo(lastContact, now)}</span>
+          </div>
+          <ForexTable timeframe={timeframe} />
+        </section>
+        <BrokerWidget />
+      </div>
 
       <section className="panel">
         <div className="panel-head">
