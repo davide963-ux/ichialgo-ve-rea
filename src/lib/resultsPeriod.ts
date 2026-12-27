@@ -8,7 +8,10 @@
 import type { StoredSignal } from '../hooks/useSignalHistory';
 import { openPips } from './pips';
 
-export type Period = 'day' | 'week';
+export type Period = 'day' | 'week' | 'month';
+
+/** The word each period goes by, shared so the message and the picture agree. */
+export const PERIOD_TITLE: Record<Period, string> = { day: 'DAILY', week: 'WEEKLY', month: 'MONTHLY' };
 
 /** Local midnight on the day `atMs` falls in, in epoch seconds. */
 export function localMidnight(atMs: number): number {
@@ -38,6 +41,8 @@ export function localMidnight(atMs: number): number {
  * covers Monday and Tuesday. "This week so far" is the honest answer, and
  * padding it with days that have not happened would only dilute the
  * numbers it reports.
+ *
+ * A month is the same idea: the 1st through the end of the anchor day.
  */
 export function periodRange(period: Period, anchorMs: number): { from: number; to: number } {
   const to = localMidnight(anchorMs) + 86_400;
@@ -45,7 +50,8 @@ export function periodRange(period: Period, anchorMs: number): { from: number; t
   const start = new Date(anchorMs);
   start.setHours(0, 0, 0, 0);
   // getDay() is 0 on Sunday; weeks here start on Monday, so Sunday is 6.
-  start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  if (period === 'month') start.setDate(1);
+  else start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
   // Re-normalised because stepping back across a DST boundary can land an
   // hour either side of midnight, which would move `from` into another day.
   start.setHours(0, 0, 0, 0);
@@ -310,7 +316,8 @@ function labelFor(s: StoredSignal): string {
 }
 
 /**
- * "Mon 30 Nov 2026" for a day, "7 – 8 Dec 2026" for a week.
+ * "Mon 30 Nov 2026" for a day, "7 – 8 Dec 2026" for a week,
+ * "1 – 27 December 2026" for a month so far and "November 2026" for a whole one.
  *
  * A week asked for on its own Monday is one day long, and "8 – 8 Dec 2026"
  * reads like a mistake, so that case collapses to the single date.
@@ -320,7 +327,13 @@ export function periodLabel(period: Period, anchorMs: number): string {
   if (period === 'day') {
     return end.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
   }
-  const { from } = periodRange('week', anchorMs);
+  if (period === 'month') {
+    const days = end.getDate();
+    const name = end.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    if (days === new Date(end.getFullYear(), end.getMonth() + 1, 0).getDate()) return name;
+    return days === 1 ? `1 ${name}` : `1 – ${days} ${name}`;
+  }
+  const { from } = periodRange(period, anchorMs);
   const start = new Date(from * 1000);
   const right_ = { day: 'numeric', month: 'short', year: 'numeric' } as const;
   if (start.getTime() === end.getTime()) return end.toLocaleDateString(undefined, right_);

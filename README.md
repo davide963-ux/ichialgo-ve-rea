@@ -1460,7 +1460,9 @@ Three smaller decisions that are not obvious:
 
 ### Asking the bot for the numbers
 
-`/stats_daily` and `/stats_weekly`, in the group or in a private message:
+`/stats_daily`, `/stats_weekly` and `/monthly_stats`, in the group or in a private
+message. The month runs from the 1st to today; `/monthly_stats 2026-12` asks for a
+particular one, and `/stats_monthly` is the same command:
 
 ```
 📊 DAILY STATS

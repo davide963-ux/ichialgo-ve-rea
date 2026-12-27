@@ -41,6 +41,32 @@ describe('parseCommand', () => {
   });
 });
 
+describe('/monthly_stats', () => {
+  const NOW = Date.UTC(2026, 11, 27, 13, 0, 0);
+  const day = (t) => new Date(parseCommand(t, NOW).anchor).toISOString().slice(0, 10);
+
+  it('answers in both word orders, and addressed to the bot', () => {
+    for (const t of ['/monthly_stats', '/stats_monthly', '/monthly_stats@ichialgo_bot']) {
+      expect(parseCommand(t, NOW), t).toMatchObject({ on: null });
+    }
+  });
+
+  it('takes a month: its last day if over, today if still running', () => {
+    expect(day('/monthly_stats 2026-11')).toBe('2026-11-30');
+    expect(day('/monthly_stats 2024-02')).toBe('2024-02-29');
+    expect(day('/monthly_stats 2026-12')).toBe('2026-12-27');
+    expect(day('/monthly_stats 2026-12-10')).toBe('2026-12-10');
+  });
+
+  it('refuses a month that does not exist or has not started', () => {
+    for (const m of ['2026-13', '2026-00', '2027-01']) {
+      expect(parseCommand(`/monthly_stats ${m}`, NOW), m).toMatchObject({ badDate: m });
+    }
+    // Only the month command reads a bare month.
+    expect(parseCommand('/stats_daily 2026-11', NOW)).toMatchObject({ badDate: '2026-11' });
+  });
+});
+
 describe('formatStats', () => {
   const result = { trades: 8, totalPips: 199, tp: 6, sl: 1, be: 1, expired: 0 };
 

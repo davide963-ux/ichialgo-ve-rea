@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { migrate, recordSignals, resetClient, setDriver, closeTrade } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
-import { answer } from './telegramBot.mjs';
+import { answer, parseCommand } from './telegramBot.mjs';
 
 const URL_ = process.env.TEST_DATABASE_URL;
 const run = URL_ ? describe : describe.skip;
@@ -204,6 +204,52 @@ run('period stats through the bot', () => {
     expect(t).toContain('Pips: +30.0');
     expect(t).not.toContain('99');
     expect(t).not.toContain('77');
+  });
+
+  describe('/monthly_stats', () => {
+    const DEC_1 = Math.floor(Date.UTC(2026, 11, 1) / 1000);
+
+    it('runs from the 1st, to the second, and no earlier', async () => {
+      await trade('first-second', { result: 'tp1', pips: 20, exitAt: DEC_1 });
+      await trade('today', { result: 'sl', pips: -5, exitAt: midnight + 3600 });
+      await trade('last-of-november', { result: 'tp3', pips: 99, exitAt: DEC_1 - 1 });
+
+      const out = await answer('/monthly_stats', { env, now: NOW });
+      expect(out.text).toContain('MONTHLY STATS');
+      expect(out.text).toContain('Trades: 2');
+      expect(out.text).toContain('Pips: +15.0');
+      expect(out.photo).toContain('period=month');
+    });
+
+    it('covers the whole of a past month when one is named', async () => {
+      await trade('nov-early', { result: 'tp1', pips: 7, exitAt: DEC_1 - 29 * DAY });
+      await trade('nov-last-second', { result: 'tp1', pips: 9, exitAt: DEC_1 - 1 });
+      await trade('october', { result: 'tp3', pips: 99, exitAt: DEC_1 - 30 * DAY - 1 });
+      await trade('december', { result: 'tp3', pips: 99, exitAt: DEC_1 });
+
+      const { anchor } = parseCommand('/monthly_stats 2026-11', NOW);
+      const t = (await answer('/monthly_stats', { env, now: NOW, anchor })).text;
+      expect(t).toContain('Trades: 2');
+      expect(t).toContain('Pips: +16.0');
+    });
+
+    it('equals its own days added up, with a running trade counted once', async () => {
+      await recordSignals([row({ id: 'live', bar_time: DEC_1 - 7200 })], env);
+      await pool.query('update signals set targets_hit = 2, target_times = $1::jsonb where id = $2', [
+        JSON.stringify([DEC_1 + 3600, midnight + 3600, null]),
+        'live',
+      ]);
+      await trade('other', { result: 'sl', pips: -8, exitAt: midnight + 7200 });
+
+      const read = async (cmd, at) => {
+        const { text } = await answer(cmd, { env, now: at });
+        return [Number(/Trades: (\d+)/.exec(text)[1]), Number(/Pips: (.*)/.exec(text)[1].replace('\u2212', '-'))];
+      };
+      const days = [await read('/stats_daily', NOW - DAY * 1000), await read('/stats_daily', NOW)];
+      const month = await read('/monthly_stats', NOW);
+      expect(month).toEqual([days[0][0] + days[1][0], days[0][1] + days[1][1]]);
+      expect(month).toEqual([2, 12]);
+    });
   });
 
   /**

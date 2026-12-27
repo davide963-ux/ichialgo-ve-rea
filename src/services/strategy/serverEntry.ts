@@ -40,7 +40,7 @@ export { pipSize, pipsOf, toPips } from '../../lib/pips';
  * a trade is counted, so there is one implementation and both import it —
  * the same reason the detector is bundled rather than reimplemented here.
  */
-export { buildPeriod, periodLabel, periodRange, localMidnight } from '../../lib/resultsPeriod';
+export { PERIOD_TITLE, buildPeriod, periodLabel, periodRange, localMidnight } from '../../lib/resultsPeriod';
 export type { Period, PeriodResult } from '../../lib/resultsPeriod';
 /**
  * The results image, shared with the Telegram bot.

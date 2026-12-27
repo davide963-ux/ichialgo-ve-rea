@@ -241,6 +241,13 @@ describe('periodLabel', () => {
   });
 
   /** "8 – 8 Dec 2026" reads like a mistake, so it collapses. */
+  it('names a month, and how far into it the figures go', () => {
+    const at = (m: number, d: number) => periodLabel('month', new Date(2026, m, d, 12).getTime());
+    expect(at(11, 27)).toBe('1 – 27 December 2026');
+    expect(at(11, 1)).toBe('1 December 2026');
+    expect(at(10, 30)).toBe('November 2026');
+  });
+
   it('shows a single date for a week that is only its Monday', () => {
     const label = periodLabel('week', MON);
     expect(label).not.toContain('–');

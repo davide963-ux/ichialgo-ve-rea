@@ -1,5 +1,5 @@
 /**
- * The bot's command side: /stats_daily, /stats_weekly and /open.
+ * The bot's command side: /stats_daily, /stats_weekly, /monthly_stats and /open.
  *
  * WHY A WEBHOOK AND NOT POLLING
  * ─────────────────────────────
@@ -18,7 +18,7 @@
  * either changed — and the group would be told one number while the image
  * showed another.
  */
-import { buildPeriod, periodLabel, periodRange } from './strategy.bundle.mjs';
+import { PERIOD_TITLE, buildPeriod, periodLabel, periodRange } from './strategy.bundle.mjs';
 import { openTrades, periodRows } from './db.mjs';
 import { formatOpenTrades, notifyConfig, sendTelegram, sendTelegramPhoto } from './notify.mjs';
 
@@ -31,8 +31,16 @@ import { formatOpenTrades, notifyConfig, sendTelegram, sendTelegramPhoto } from 
  */
 const ZONE = 'UTC';
 
+/** The stats commands. The month answers to both word orders. */
+const STATS = {
+  '/stats_daily': 'day',
+  '/stats_weekly': 'week',
+  '/monthly_stats': 'month',
+  '/stats_monthly': 'month',
+};
+
 /** Commands this bot answers. Anything else is ignored in silence. */
-export const COMMANDS = ['/stats_daily', '/stats_weekly', '/open'];
+export const COMMANDS = [...Object.keys(STATS), '/open'];
 
 const signed = (v, digits = 1) =>
   `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(digits)}`;
@@ -46,7 +54,7 @@ const signed = (v, digits = 1) =>
  * START of the message counts: a bot that reacted to the word anywhere in a
  * sentence would answer people talking ABOUT it.
  */
-export function parseCommand(text) {
+export function parseCommand(text, now = Date.now()) {
   if (typeof text !== 'string') return null;
   const parts = text.trim().split(/\s+/);
   const bare = (parts[0] ?? '').split('@')[0]?.toLowerCase() ?? '';
@@ -74,7 +82,7 @@ export function parseCommand(text) {
    * day is the failure worth refusing over.
    */
   if (!/^[\d][\d\-/.]*$/.test(on)) return { command: bare, on: null };
-  const at = dayAnchor(on);
+  const at = dayAnchor(on) ?? (STATS[bare] === 'month' ? monthAnchor(on, now) : null);
   if (at === null) return { command: bare, on: null, badDate: on };
   return { command: bare, on, anchor: at };
 }
@@ -95,6 +103,22 @@ export function dayAnchor(on) {
   const back = new Date(at);
   if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
   return at;
+}
+
+/**
+ * The last day of a YYYY-MM, or `now` while that month is still running.
+ *
+ * "/monthly_stats 2026-11" means all of November, and a month is reported up
+ * to its anchor day, so the anchor has to be the end of it. Null for a month
+ * that has not started: there is nothing to report and "0 trades" would read
+ * as a result.
+ */
+export function monthAnchor(on, now = Date.now()) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(on).trim());
+  if (!m) return null;
+  const [y, mo] = [Number(m[1]), Number(m[2])];
+  if (mo < 1 || mo > 12 || Date.UTC(y, mo - 1, 1) > now) return null;
+  return Math.min(Date.UTC(y, mo, 0, 12, 0, 0), now);
 }
 
 /**
@@ -156,7 +180,7 @@ export function imageUrl(period, anchor, env = process.env, stamp = null) {
  */
 export function formatStats(period, result, label) {
   const lines = [
-    `\u{1F4CA} ${period === 'day' ? 'DAILY' : 'WEEKLY'} STATS`,
+    `\u{1F4CA} ${PERIOD_TITLE[period]} STATS`,
     label,
     '',
     `Trades: ${result.trades}`,
@@ -204,8 +228,8 @@ export async function answer(
     return { text: formatOpenTrades(await read(env), now), photo: null };
   }
 
-  if (command !== '/stats_daily' && command !== '/stats_weekly') return null;
-  const period = command === '/stats_daily' ? 'day' : 'week';
+  const period = STATS[command];
+  if (!period) return null;
   const at = anchor ?? now;
 
   const { from, to } = periodRange(period, at);
@@ -233,7 +257,7 @@ export async function answer(
 export async function handleUpdate(update, { env = process.env, now = Date.now(), deps = {} } = {}) {
   const message = update?.message ?? update?.channel_post;
   const chatId = message?.chat?.id;
-  const parsed = parseCommand(message?.text);
+  const parsed = parseCommand(message?.text, now);
   if (!parsed || chatId === undefined) return { handled: false };
   const { command, anchor = null, badDate } = parsed;
 
@@ -242,8 +266,9 @@ export async function handleUpdate(update, { env = process.env, now = Date.now()
   // A date that is not a date: say so instead of answering about today.
   if (badDate !== undefined) {
     if (!cfg.enabled) return { handled: true, sent: false, reason: 'no notifier configured' };
+    const [shape, example] = STATS[command] === 'month' ? ['YYYY-MM', '2026-12'] : ['YYYY-MM-DD', '2026-12-01'];
     const res = await sendTelegram(
-      `I do not know the date "${badDate}". Use ${command} YYYY-MM-DD, for example ${command} 2026-12-01.`,
+      `I do not know the date "${badDate}". Use ${command} ${shape}, for example ${command} ${example}.`,
       { ...cfg, chatId },
       deps,
     );

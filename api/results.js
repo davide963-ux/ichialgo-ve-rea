@@ -17,7 +17,7 @@
  * is allowed to be slow — and leaves a link that can be pasted anywhere
  * else an image is wanted.
  */
-import { buildPeriod, periodLabel, periodRange, SIZES } from '../server/strategy.bundle.mjs';
+import { PERIOD_TITLE, buildPeriod, periodLabel, periodRange, SIZES } from '../server/strategy.bundle.mjs';
 import { isConfigured, periodRows } from '../server/db.mjs';
 import { renderResultsPng } from '../server/resultsRender.mjs';
 
@@ -58,7 +58,7 @@ export default async function handler(req, res) {
 
   const url = new URL(req.url, 'http://localhost');
   const period = url.searchParams.get('period') ?? 'day';
-  if (period !== 'day' && period !== 'week') return fail(res, 400, "period must be 'day' or 'week'.");
+  if (!Object.hasOwn(PERIOD_TITLE, period)) return fail(res, 400, "period must be 'day', 'week' or 'month'.");
 
   const format = url.searchParams.get('format') ?? 'square';
   if (!(format in SIZES)) return fail(res, 400, `format must be one of ${Object.keys(SIZES).join(', ')}.`);
@@ -78,7 +78,7 @@ export default async function handler(req, res) {
     const png = await renderResultsPng({
       title: symbol ?? 'All pairs',
       period: periodLabel(period, anchor),
-      kicker: period === 'day' ? 'DAILY RESULTS' : 'WEEKLY RESULTS',
+      kicker: `${PERIOD_TITLE[period]} RESULTS`,
       format,
       points: result.points,
       byPair: result.byPair,
