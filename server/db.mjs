@@ -26,8 +26,8 @@
  * empty and leaves everything else working, rather than taking the site down.
  * `isConfigured()` is the one thing callers check.
  */
-import { createRequire } from 'node:module';
 import { neon } from '@neondatabase/serverless';
+import pg from 'pg';
 
 let cached = null;
 let cachedUrl = null;
@@ -50,19 +50,53 @@ let cachedUrl = null;
 let driver = defaultDriver;
 
 /**
- * Neon in production, ordinary Postgres anywhere else.
+ * Which database this deployment uses.
  *
- * `neon()` is an HTTPS client for Neon's own query proxy — it cannot speak to
- * a Postgres server directly, so `postgresql://localhost/...` simply does not
- * work through it. That would make local development against a local database
- * impossible, which is the normal way to try a schema change before it
- * reaches the real data.
+ * DATABASE_URL is owned by Vercel's Neon integration and cannot simply be
+ * edited there. SUPABASE_DATABASE_URL wins when it is set, so moving over is
+ * adding one variable and moving back is deleting it.
+ */
+export function databaseUrl(env = process.env) {
+  return env.SUPABASE_DATABASE_URL?.trim() || env.DATABASE_URL?.trim() || '';
+}
+
+/**
+ * node-postgres options for a non-Neon host.
  *
- * So a non-Neon host falls back to node-postgres, wrapped to look exactly
- * like neon(): a tagged template resolving to an array of rows, with `.query`
- * for raw text. `pg` is a devDependency and this branch is never taken in
- * production, where the URL always points at neon.tech — if it is somehow
- * missing, the error says so rather than failing somewhere stranger.
+ * ONE CONNECTION, USED ONCE. A serverless instance is frozen between
+ * requests and a socket kept across the freeze comes back dead, which shows
+ * up as a query hanging until the function times out. Supabase's transaction
+ * pooler makes a fresh connection cheap, so paying for one per statement buys
+ * the same nothing-to-leak shape neon() has.
+ *
+ * TLS is forced for anything that is not this machine: pg does not encrypt
+ * unless told to. `sslmode` is dropped from the URL because pg lets it
+ * override the `ssl` object, and reads `require` as "verify against the
+ * system CAs", which Supabase's own CA is not in. The result is encrypted
+ * but does not verify the server's certificate.
+ */
+export function poolOptions(url) {
+  const u = new URL(url);
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
+  u.searchParams.delete('sslmode');
+  return {
+    connectionString: u.toString(),
+    ssl: local ? false : { rejectUnauthorized: false },
+    max: 1,
+    maxUses: 1,
+    connectionTimeoutMillis: 10_000,
+    query_timeout: 20_000,
+    allowExitOnIdle: true,
+  };
+}
+
+/**
+ * neon() for a Neon host, node-postgres for any other.
+ *
+ * `neon()` is an HTTPS client for Neon's own query proxy and cannot speak to
+ * an ordinary Postgres server, Supabase's or a local one. The pg branch is
+ * wrapped to look exactly like it: a tagged template resolving to an array of
+ * rows, with `.query` for raw text.
  */
 function defaultDriver(url) {
   let host = '';
@@ -73,16 +107,9 @@ function defaultDriver(url) {
   }
   if (host === '' || host.endsWith('.neon.tech')) return neon(url);
 
-  let pg;
-  try {
-    pg = createRequire(import.meta.url)('pg');
-  } catch {
-    throw new Error(
-      `DATABASE_URL points at ${host}, which is not Neon, and the 'pg' package is not installed. ` +
-        'Install it for local development, or use a Neon connection string.',
-    );
-  }
-  const pool = new pg.Pool({ connectionString: url });
+  const pool = new pg.Pool(poolOptions(url));
+  // Without a listener, an idle connection dropping takes the process down.
+  pool.on('error', (err) => console.error('database pool:', err.message));
   const tagged = (strings, ...values) => {
     const text = strings.reduce((acc, part, i) => acc + part + (i < values.length ? `$${i + 1}` : ''), '');
     return pool.query(text, values).then((r) => r.rows);
@@ -90,6 +117,9 @@ function defaultDriver(url) {
   tagged.query = (text, params = []) => pool.query(text, params).then((r) => r.rows);
   return tagged;
 }
+
+/** A client for one specific URL, outside the memoised one. For scripts/copy-database.mjs. */
+export const connect = (url) => defaultDriver(url);
 
 /** Install a different driver. Returns the previous one, so tests can restore it. */
 export function setDriver(next) {
@@ -101,7 +131,7 @@ export function setDriver(next) {
 
 /** True when a connection string is present. Callers branch on this. */
 export function isConfigured(env = process.env) {
-  return typeof env.DATABASE_URL === 'string' && env.DATABASE_URL.trim().length > 0;
+  return databaseUrl(env).length > 0;
 }
 
 /**
@@ -112,7 +142,7 @@ export function isConfigured(env = process.env) {
  * test that swaps the variable is not served a stale client.
  */
 function sql(env = process.env) {
-  const url = env.DATABASE_URL?.trim();
+  const url = databaseUrl(env);
   if (!url) throw new Error('DATABASE_URL is not set — the signal history is not configured.');
   if (cached && cachedUrl === url) return cached;
   cached = driver(url);
