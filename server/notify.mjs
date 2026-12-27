@@ -212,9 +212,9 @@ export function formatSignal(row) {
 /**
  * The stop has moved to break-even.
  *
- * What it is worth saying: from here the trade cannot take money off the
- * table. Anyone following it can stop watching their stop, which is the
- * thing people actually sit over. It is not a result, so it is deliberately
+ * It must not promise the trade is now safe: a gap or slippage can still fill
+ * a stop worse than its price, and a promise like that contradicts the risk
+ * warning the broker requires beside it. It is not a result, so it is deliberately
  * quieter than a target message — no medal, no pip figure, because nothing
  * has been banked.
  *
@@ -232,7 +232,7 @@ export function formatBreakEven(trade) {
     `\ud83c\udfaf Entry: ${priceOf(trade.symbol, trade.entry)}`,
     `\ud83d\udee1 New stop: ${priceOf(trade.symbol, trade.break_even_stop)}`,
     '',
-    'This trade can no longer lose. Targets unchanged.',
+    'Targets unchanged.',
   ].join('\n');
 }
 

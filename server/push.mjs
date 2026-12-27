@@ -149,7 +149,7 @@ export function formatPush(event) {
     const t = event.trade;
     return {
       title: `🔒 ${t.symbol} — stop at break-even`,
-      body: `Now ${priceOf(t.symbol, t.break_even_stop)}. This trade can no longer lose.`,
+      body: `Now ${priceOf(t.symbol, t.break_even_stop)}. Targets unchanged.`,
       tag: `be:${t.id}`,
       url: `/pair/${slugOf(t.symbol)}`,
     };

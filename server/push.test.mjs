@@ -121,13 +121,14 @@ describe('formatPush', () => {
     expect(formatPush({ kind: 'target', trade, targetsHit: 1, total: 3 }).tag).toBe(tp1.tag);
   });
 
-  it('says a break-even trade cannot lose, and quotes the real stop', () => {
+  it('quotes the real stop at break-even, and does not promise the trade is safe', () => {
     const out = formatPush({
       kind: 'breakEven',
       trade: { id: 't1', symbol: 'GBP/USD', direction: 'SHORT', entry: 1.265, break_even_stop: 1.2649 },
     });
     expect(out.body).toContain('1.26490');
-    expect(out.body.toLowerCase()).toContain('no longer lose');
+    expect(out.body).toContain('Targets unchanged.');
+    expect(out.body).not.toMatch(/no longer lose|cannot lose|risk.free/i);
   });
 
   it('distinguishes a win, a stop, a break-even and an expiry', () => {

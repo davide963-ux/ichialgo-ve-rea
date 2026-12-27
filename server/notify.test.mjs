@@ -174,7 +174,9 @@ describe('formatBreakEven', () => {
     expect(t).toContain('Direction: BUY');
     expect(t).toContain('Entry: 1.10000');
     expect(t).toContain('New stop: 1.10010');
-    expect(t).toContain('This trade can no longer lose.');
+    expect(t).toContain('Targets unchanged.');
+    // A gap can still fill a stop worse than its price, so never promise this.
+    expect(t).not.toMatch(/no longer lose|cannot lose|risk.free/i);
   });
 
   /**

@@ -68,7 +68,7 @@ export function TradePlanCard({ signal, plan }: { signal: IchimokuSignal; plan: 
               {formatPrice(signal.symbol, plan.breakEven)}{' '}
               <span
                 className="muted"
-                title="From this price on the stop sits just past the entry, so the trade can no longer cost anything — the pip it locks in is there to cover the spread."
+                title="From this price on the stop sits just past the entry, so a stop filled at its price costs nothing — the pip it locks in is there to cover the spread."
               >
                 · +{formatNumber(plan.breakEvenPips ?? 0, 0)} pips, then the stop moves to{' '}
                 {plan.breakEvenStop === null ? 'entry' : formatPrice(signal.symbol, plan.breakEvenStop)} (+
