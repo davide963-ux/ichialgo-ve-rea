@@ -81,6 +81,11 @@ close the position, and an HTTP error produces the same empty shape as a quiet
 feed. The EA returns before reconciling on any failure, so a website hiccup
 cannot close your book.
 
+**A lost comment no longer loses the trade (1.01).** Some brokers blank a
+position's comment after a partial close. The EA then reads the signal from the
+order that opened the position. If that is gone too, it warns once and leaves
+the position for you to close by hand.
+
 **It cannot be backtested.** `WebRequest` does not work in the Strategy
 Tester. Forward on demo is the only way to test it, which is honest for
 something whose input is a live web service.

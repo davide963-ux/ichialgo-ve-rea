@@ -41,7 +41,7 @@
 //
 #property copyright "ichialgo.world"
 #property link      "https://www.ichialgo.world"
-#property version   "1.00"
+#property version   "1.01"
 #property description "Mirrors the ichialgo.world Ichimoku signal feed. Read-only follower: all strategy decisions are made server-side."
 
 #include <Trade\Trade.mqh>
@@ -215,7 +215,7 @@ int OnInit()
    int period = (InpPollSeconds < 10 ? 10 : InpPollSeconds);
    EventSetTimer(period);
 
-   PrintFormat("Ichialgo: started. Polling every %ds. Trading is %s.",
+   PrintFormat("Ichialgo 1.01: started. Polling every %ds. Trading is %s.",
                period, InpAllowTrading ? "ON" : "OFF (dry run)");
    if(!InpAllowTrading)
       Print("Ichialgo: dry run - it will log what it WOULD do and place nothing.");
@@ -649,6 +649,51 @@ string TagFor(const Signal &s)
    return("IA|" + IntegerToString(s.bar));
   }
 
+// "IA|" and the ten digits of the bar time, whatever the broker added
+// after them. "" when the text is not ours or has been cut short.
+string TagIn(const string comment)
+  {
+   if(StringFind(comment, "IA|") != 0 || StringLen(comment) < 13)
+      return("");
+   for(int i = 3; i < 13; i++)
+     {
+      ushort c = StringGetCharacter(comment, i);
+      if(c < '0' || c > '9')
+         return("");
+     }
+   return(StringSubstr(comment, 0, 13));
+  }
+
+/**
+ * Which signal the SELECTED position belongs to, or "" if it cannot be told.
+ *
+ * The position's comment is not enough on its own. Some brokers blank or
+ * rewrite it, typically when part of the position is closed. Such a trade
+ * was invisible to this EA from then on: no break-even move, no TP2, and
+ * it stayed open after being closed on the admin page. The order that
+ * opened the position keeps its own comment in the account history, so
+ * that is where the answer comes from when the position has lost it.
+ */
+string PositionTag()
+  {
+   string tag = TagIn(PositionGetString(POSITION_COMMENT));
+   if(tag != "")
+      return(tag);
+   if(!HistorySelectByPosition(PositionGetInteger(POSITION_IDENTIFIER)))
+      return("");
+   // Newest first: a netting account can reuse one position for two trades.
+   for(int i = HistoryOrdersTotal() - 1; i >= 0; i--)
+     {
+      ulong order = HistoryOrderGetTicket(i);
+      if(order == 0)
+         continue;
+      tag = TagIn(HistoryOrderGetString(order, ORDER_COMMENT));
+      if(tag != "")
+         return(tag);
+     }
+   return("");
+  }
+
 ulong FindPosition(const string sym, const string tag)
   {
    for(int i = PositionsTotal() - 1; i >= 0; i--)
@@ -660,7 +705,7 @@ ulong FindPosition(const string sym, const string tag)
          continue;
       if(PositionGetString(POSITION_SYMBOL) != sym)
          continue;
-      if(PositionGetString(POSITION_COMMENT) != tag)
+      if(PositionTag() != tag)
          continue;
       return(ticket);
      }
@@ -937,15 +982,28 @@ void CloseVanished(const Signal &sigs[])
       if(PositionGetInteger(POSITION_MAGIC) != InpMagic)
          continue;
 
-      string comment = PositionGetString(POSITION_COMMENT);
-      if(StringFind(comment, "IA|") != 0)
-         continue;
-
       string sym = PositionGetString(POSITION_SYMBOL);
+      string tag = PositionTag();
+      if(tag == "")
+        {
+         // Ours by magic number, but nothing says which signal. Closing it
+         // on a guess could end a live trade, so it is reported instead.
+         string unknown = "ticket " + IntegerToString((long)ticket);
+         if(!SkipAlreadyLogged(unknown))
+           {
+            MarkSkipLogged(unknown);
+            string warning = "Ichialgo: " + sym + " " + unknown
+                             + " has lost its signal label. This EA cannot manage it - close it by hand.";
+            Print(warning);
+            Alert(warning);
+           }
+         continue;
+        }
+
       bool   listed = false;
       for(int k = 0; k < ArraySize(sigs); k++)
         {
-         if(TagFor(sigs[k]) != comment)
+         if(TagFor(sigs[k]) != tag)
             continue;
          string want = "";
          if(ResolveSymbol(sigs[k].pair, want) && want == sym)
@@ -959,7 +1017,7 @@ void CloseVanished(const Signal &sigs[])
 
       if(!InpAllowTrading)
         {
-         PrintFormat("Ichialgo DRY RUN: would close %s (%s) - the server no longer lists it.", sym, comment);
+         PrintFormat("Ichialgo DRY RUN: would close %s (%s) - the server no longer lists it.", sym, tag);
          continue;
         }
       if(trade.PositionClose(ticket))
