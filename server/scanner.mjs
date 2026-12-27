@@ -78,7 +78,7 @@ import {
 } from './strategy.bundle.mjs';
 import { YAHOO_REST_DEFAULT, YAHOO_UA } from './yahoo.mjs';
 import { readConfig } from './api.mjs';
-import { advanceTrade, armBreakEven, closeTrade, finishRun, getSetting, openTrades, recordSignals, startRun } from './db.mjs';
+import { advanceTrade, armBreakEven, closeTrade, finishRun, getSetting, openTrades, recordSignals, savePrices, startRun } from './db.mjs';
 import { ENTRIES_KEY, FREEZES_KEY, frozenAt, quietAt, readEntries, readFreezes } from './settings.mjs';
 import { notify, telegramTextOf } from './notify.mjs';
 import { pushAll } from './push.mjs';
@@ -210,7 +210,7 @@ async function fetchFromYahoo(symbol, timeframe, base, signal) {
  * constraint" and that was true when the cron ran every fifteen minutes.
  * At five minutes it is twelve scans an hour across six pairs -- about
  * 1,700 Twelve Data calls a day against a 4,800 free-tier ceiling -- and
- * that is before the website's own quote polling, which shares the keys.
+ * the website's quote polling used to share the keys; see websiteKeys.
  * With Yahoo rate-limiting this host's whole IP range, every one of those
  * calls lands here, and scans start failing when no key is free at that
  * instant. The failover below is what makes those failures intermittent
@@ -266,9 +266,9 @@ const PROVIDERS = {
  *
  * So the paid, reliable source leads and the free one catches what it
  * cannot serve. The cost is real and worth stating: Twelve Data's free tier
- * is 800 calls per key per day, six pairs every five minutes is about 1,700
- * a day, and the website's own quote polling shares those keys. The budget
- * IS the constraint now, and SCAN_PROVIDER_ORDER exists so this can be
+ * is 800 calls per key per day and seven pairs every five minutes is about
+ * 2,000 a day. The website has keys of its own (see websiteKeys), so visitors
+ * cannot spend these. The budget IS the constraint now, and SCAN_PROVIDER_ORDER exists so this can be
  * flipped back without a deploy if Yahoo ever starts answering again.
  *
  * PARKING IS SYMMETRIC, WHICH IT WAS NOT BEFORE
@@ -643,6 +643,8 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
    * other, which is exactly what two parallel arrays would eventually do.
    */
   const events = [];
+  /** Candles to keep as the website's backup. See server/priceBackup.mjs. */
+  const prices = [];
   /** Per-run provider state: see fetchCandles for why Yahoo is parked once. */
   const providerState = { parked: {}, used: null };
 
@@ -662,6 +664,7 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     try {
       const candles = await fetchCandles(symbol, cfg.timeframe, cfg, providerState, signal);
       scanned++;
+      prices.push({ symbol, candles: candles.map((c) => [c.time, c.open, c.high, c.low, c.close]) });
 
       // ── resolve what is already running ───────────────────────────────
       for (const trade of openBySymbol.get(symbol) ?? []) {
@@ -969,5 +972,12 @@ export async function runScan({ env = process.env, now = Date.now(), signal, sou
     detail: perPair,
   };
   await finishRun(runId, summary, env);
+  // Last, and unable to fail the run: signals are recorded and announced, and
+  // a backup for the website is never worth losing that over.
+  try {
+    await savePrices(prices, cfg.timeframe, env);
+  } catch (err) {
+    console.error(`price snapshot: ${err?.message || err}`);
+  }
   return summary;
 }

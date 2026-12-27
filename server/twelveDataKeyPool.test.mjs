@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TwelveDataKeyPool, classifyResponse, cooldownFor, readApiKeys } from './twelveDataKeyPool.mjs';
+import { TwelveDataKeyPool, classifyResponse, cooldownFor, readApiKeys, websiteKeys } from './twelveDataKeyPool.mjs';
 
 describe('readApiKeys', () => {
   it('reads a single key (backwards compatible)', () => {
@@ -128,5 +128,25 @@ describe('TwelveDataKeyPool', () => {
     pool.spend(0, 5); // 3 credits left this minute
     expect(pool.acquire(7).index).toBe(1); // 7-symbol quote does not fit on #1
     expect(pool.acquire(3).index).toBe(0); // …but a smaller one does
+  });
+});
+
+describe('websiteKeys', () => {
+  const keys = (n) => Array.from({ length: n }, (_, i) => `k${i + 1}`);
+
+  it('leaves the scanner the first keys and at least half of them', () => {
+    expect(websiteKeys(keys(7), {})).toEqual(['k5', 'k6', 'k7']);
+    expect(websiteKeys(keys(2), {})).toEqual(['k2']);
+    expect(websiteKeys(keys(8), {})).toHaveLength(4);
+  });
+
+  it('shares a single key, because there is nothing to split', () => {
+    expect(websiteKeys(['k1'], {})).toEqual(['k1']);
+    expect(websiteKeys([], {})).toEqual([]);
+  });
+
+  it('takes the number from the setting, and ignores nonsense', () => {
+    expect(websiteKeys(keys(7), { TWELVEDATA_WEBSITE_KEYS: '2' })).toEqual(['k6', 'k7']);
+    for (const bad of ['0', '-1', 'x', '']) expect(websiteKeys(keys(7), { TWELVEDATA_WEBSITE_KEYS: bad })).toHaveLength(3);
   });
 });

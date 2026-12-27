@@ -655,6 +655,34 @@ export async function getSetting(key, env = process.env) {
   return row ? row.value : null;
 }
 
+/**
+ * Keep the candles a scan just used, replacing the previous copy.
+ * `rows` is [{ symbol, candles: [[time, open, high, low, close], …] }].
+ */
+export async function savePrices(rows, timeframe, env = process.env) {
+  if (rows.length === 0) return;
+  const q = sql(env);
+  await q`
+    insert into price_snapshots (symbol, timeframe, candles, fetched_at)
+    select r->>'symbol', ${timeframe}, r->'candles', now()
+    from jsonb_array_elements(${JSON.stringify(rows)}::jsonb) as r
+    on conflict (symbol) do update
+      set timeframe = excluded.timeframe, candles = excluded.candles, fetched_at = excluded.fetched_at`;
+}
+
+/** The latest scan's candles for these pairs. `bars: 1` reads only the newest. */
+export async function latestPrices(symbols, { bars = null } = {}, env = process.env) {
+  if (!isConfigured(env)) return [];
+  const q = sql(env);
+  const rows = await q`
+    select symbol, timeframe,
+           case when ${bars === 1} then jsonb_build_array(candles->-1) else candles end as candles,
+           (extract(epoch from fetched_at) * 1000)::float8 as fetched_at
+    from price_snapshots
+    where symbol in (select jsonb_array_elements_text(${JSON.stringify(symbols)}::jsonb))`;
+  return rows.map((r) => ({ symbol: r.symbol, timeframe: r.timeframe, candles: r.candles, fetchedAt: Number(r.fetched_at) }));
+}
+
 /** Write one, replacing whatever was there. */
 export async function putSetting(key, value, env = process.env) {
   const q = sql(env);

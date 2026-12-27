@@ -58,6 +58,8 @@ interface TdQuote {
   timestamp?: number;
   last_quote_at?: number;
   is_market_open?: boolean;
+  /** Set by our proxy when its keys are spent and it answers from the last scan. */
+  delayed?: boolean;
 }
 
 /** GET /api/td-rest/_status — our proxy's key-pool report (costs no credits). */
@@ -92,7 +94,10 @@ export class TwelveDataProvider implements MarketDataProvider {
 
   private readonly budget = new CreditBudget({
     perMinute: APP_CONFIG.twelveDataCreditsPerMinute,
-    perDay: APP_CONFIG.twelveDataCreditsPerDay,
+    // No daily cap here. Visitors share one copy of every price, so a page's
+    // own request count says nothing about credits, and a cap would lock a
+    // long-open tab out of prices that cost nothing. The proxy enforces it.
+    perDay: null,
   });
 
   /**
@@ -118,7 +123,7 @@ export class TwelveDataProvider implements MarketDataProvider {
     if (!status || typeof status.keys !== 'number' || status.keys < 1) return;
     this.budget.setLimits({
       perMinute: status.perMinuteTotal,
-      perDay: status.perDayTotal,
+      perDay: null,
       poolSize: status.keys,
     });
     this.applyBudgetToPolling(status.perMinuteTotal);
@@ -203,6 +208,7 @@ export class TwelveDataProvider implements MarketDataProvider {
         timestamp: ts ? ts * 1000 : receivedAt,
         receivedAt,
         marketOpen: typeof q.is_market_open === 'boolean' ? q.is_market_open : null,
+        ...(q.delayed === true ? { delayed: true } : {}),
       });
     }
     return batch;

@@ -17,6 +17,7 @@ import { createMarketDataApi } from './api.mjs';
  */
 const ENV = {
   TWELVEDATA_API_KEYS: 'aaaa1111,bbbb2222,cccc3333',
+  TWELVEDATA_WEBSITE_KEYS: '3', // all of them, so rotation has something to rotate
   TWELVEDATA_QUOTE_CACHE_MS: '0',
   TWELVEDATA_SERIES_CACHE_MS: '0',
 };
@@ -184,23 +185,18 @@ describe('GET /api/td-rest/quote with a key pool', () => {
 });
 
 /**
- * NO EDGE CACHING.
+ * SHARED AT THE EDGE, FOR NO LONGER THAN A PAGE WOULD HAVE WAITED.
  *
- * It was added for a day and removed: the site is a live board, and an
- * edge-held candle had the chart drawing a bar 9.6 minutes behind the
- * market. These assertions exist so nobody puts it back without meaning
- * to — an `s-maxage` here is invisible until somebody notices the prices
- * are stale, which took a day the first time.
- *
- * The cost of being right is that each visitor pays for their own view.
- * That is the trade the operator chose, and more keys are the answer to
- * it rather than a shared cache.
+ * Sharing is what stops every visitor paying for their own prices. It was
+ * tried once before and showed a candle 9.6 minutes old, so what is asserted
+ * here is mostly the limits: how long, that the two caches never add up, that
+ * an expired copy is never served again, and that no error is ever shared.
  */
 describe('cache headers', () => {
   const CACHING = {
     TWELVEDATA_API_KEYS: 'aaaa1111',
-    TWELVEDATA_QUOTE_CACHE_MS: '60000',
-    TWELVEDATA_SERIES_CACHE_MS: '120000',
+    TWELVEDATA_QUOTE_CACHE_MS: '55000',
+    TWELVEDATA_SERIES_CACHE_MS: '115000',
   };
 
   const ok = (body = { close: '1.1' }) =>
@@ -208,32 +204,47 @@ describe('cache headers', () => {
 
   afterEach(() => vi.restoreAllMocks());
 
-  it('tells every cache in the path to keep nothing, on a quote', async () => {
+  const sharedFor = (res) => Number(/s-maxage=(\d+)/.exec(res.headers['cache-control'])?.[1] ?? 0);
+
+  it('shares a quote for under a minute and a candle for under two', async () => {
     vi.stubGlobal('fetch', ok());
-    const api = createMarketDataApi(CACHING);
-    const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-    expect(res.statusCode).toBe(200);
-    expect(res.headers['cache-control']).toBe('no-store');
+    const api = createMarketDataApi({ TWELVEDATA_API_KEYS: 'aaaa1111' });
+    const quote = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
+    const series = await call(api, '/api/td-rest/time_series?symbol=EUR/USD&interval=30min&outputsize=10');
+    expect(sharedFor(quote)).toBe(55);
+    expect(sharedFor(series)).toBe(115);
+    for (const res of [quote, series]) {
+      // The browser itself keeps nothing, and an expired copy is never reused.
+      expect(res.headers['cache-control']).toContain('max-age=0');
+      expect(res.headers['cache-control']).not.toContain('stale');
+    }
   });
 
-  it('keeps nothing on candles either, which is where the staleness showed', async () => {
-    vi.stubGlobal('fetch', ok({ values: [] }));
-    const api = createMarketDataApi(CACHING);
-    const res = await call(api, '/api/td-rest/time_series?symbol=EUR/USD&interval=30min&outputsize=10');
-    expect(res.headers['cache-control']).toBe('no-store');
-  });
-
-  it('never offers a shared cache any response, whatever the status', async () => {
-    for (const upstream of [
-      new Response(JSON.stringify({ close: '1.1' }), { status: 200, headers: { 'content-type': 'application/json' } }),
-      new Response(JSON.stringify({ code: 404, message: 'no such symbol' }), { status: 404, headers: { 'content-type': 'application/json' } }),
-      new Response(JSON.stringify(OUT_OF_CREDITS), { status: 200, headers: { 'content-type': 'application/json' } }),
-    ]) {
-      vi.stubGlobal('fetch', vi.fn(async () => upstream.clone()));
+  it('gives the edge only what is left of a copy that already aged here', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', ok());
       const api = createMarketDataApi(CACHING);
+      await call(api, '/api/td-rest/quote?symbol=EUR/USD');
+      vi.advanceTimersByTime(40_000);
       const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
-      expect(res.headers['cache-control'], `status ${res.statusCode}`).toBe('no-store');
-      expect(res.headers['cache-control']).not.toContain('s-maxage');
+      expect(res.headers['x-td-cache']).toBe('HIT');
+      expect(sharedFor(res)).toBe(15);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never shares an error, including the ones that arrive inside a 200', async () => {
+    for (const [status, body] of [
+      [404, { code: 404, message: 'no such symbol' }],
+      [200, { status: 'error', code: 404, message: 'no such symbol' }],
+      [200, OUT_OF_CREDITS],
+    ]) {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })));
+      const api = createMarketDataApi(CACHING, { loadBackup: async () => [] });
+      const res = await call(api, '/api/td-rest/quote?symbol=EUR/USD');
+      expect(res.headers['cache-control'], JSON.stringify(body)).toBe('no-store');
     }
   });
 
@@ -259,8 +270,6 @@ describe('cache headers', () => {
     // Served from memory, so the provider was asked once.
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(second.headers['x-td-cache']).toBe('HIT');
-    // ...and still told the browser to keep nothing.
-    expect(second.headers['cache-control']).toBe('no-store');
   });
 
   it('defaults candles to two minutes, not the fifteen that showed on the chart', async () => {
@@ -310,5 +319,47 @@ describe('cache headers', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** Visitors must never be able to cost a signal. */
+describe('the website and the scanner', () => {
+  const SEVEN = { TWELVEDATA_API_KEYS: 'k1,k2,k3,k4,k5,k6,k7', TWELVEDATA_QUOTE_CACHE_MS: '0' };
+  const url = '/api/td-rest/quote?symbol=EUR/USD,USD/JPY';
+
+  it('spends only the last three of seven keys, even when all three refuse', async () => {
+    const used = stubUpstream(() => ({ body: OUT_OF_CREDITS }));
+    const api = createMarketDataApi(SEVEN, { loadBackup: async () => [] });
+    const res = await call(api, url);
+    expect(res.statusCode).toBe(429);
+    expect(used).toEqual(['k5', 'k6', 'k7']);
+  });
+
+  it('shows the last scan when its keys are spent, and says so', async () => {
+    stubUpstream(() => ({ body: OUT_OF_CREDITS }));
+    const fetchedAt = Date.now() - 60_000;
+    const api = createMarketDataApi(SEVEN, {
+      loadBackup: async (symbols) => symbols.map((symbol) => ({ symbol, timeframe: '30M', candles: [[1, 1, 2, 0.5, 1.5]], fetchedAt })),
+    });
+    const res = await call(api, url);
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['x-td-cache']).toBe('BACKUP');
+    expect(JSON.parse(res.body)['USD/JPY']).toMatchObject({ close: '1.5', delayed: true, last_quote_at: Math.floor(fetchedAt / 1000) });
+  });
+
+  it('never asks a page to pause for longer than a minute', async () => {
+    stubUpstream(() => ({ body: { status: 'error', code: 429, message: 'You have run out of API credits for the day.' } }));
+    const api = createMarketDataApi(SEVEN, { loadBackup: async () => [] });
+    const res = await call(api, '/api/td-rest/time_series?symbol=EUR/USD&interval=4h&outputsize=10');
+    expect(res.statusCode).toBe(429);
+    expect(res.headers['retry-after']).toBe('60');
+  });
+
+  it('reports the real error when the backup itself is broken', async () => {
+    stubUpstream(() => ({ body: OUT_OF_CREDITS }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const api = createMarketDataApi(SEVEN, { loadBackup: async () => { throw new Error('db down'); } });
+    expect((await call(api, url)).statusCode).toBe(429);
+    vi.restoreAllMocks();
   });
 });

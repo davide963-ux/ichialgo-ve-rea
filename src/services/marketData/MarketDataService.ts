@@ -329,7 +329,9 @@ export class MarketDataService {
         lastContact: now,
         status: 'ONLINE',
         errorKind: null,
-        statusMessage: this.rateLimitUntil > now ? s.statusMessage : null,
+        // Only a rate-limit message outlives fresh prices. A refused chart also
+        // sets rateLimitUntil, and that used to keep "Connecting…" on screen.
+        statusMessage: this.rateLimitUntil > now && s.errorKind === 'rate_limit' ? s.statusMessage : null,
       };
     });
     this.quoteSubscribers.forEach((cb) => cb(quotes));

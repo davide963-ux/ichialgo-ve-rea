@@ -43,6 +43,26 @@ export function readApiKeys(env = process.env) {
   return keys;
 }
 
+/**
+ * The keys the WEBSITE may spend: the last ones, never the scanner's.
+ *
+ *   key  1 2 3 4 │ 5 6 7
+ *        scanner │ website          (7 keys: 4 and 3)
+ *
+ * Visitors used to drain the same keys the scanner needs, so a busy day on
+ * the site could cost a signal. The scanner starts from the first key and may
+ * still reach the website's if its own are all spent; never the reverse.
+ *
+ * Just under half by default. TWELVEDATA_WEBSITE_KEYS sets the number. One
+ * key cannot be split, so it serves both.
+ */
+export function websiteKeys(keys, env = process.env) {
+  if (keys.length < 2) return keys;
+  const asked = Number.parseInt(env.TWELVEDATA_WEBSITE_KEYS ?? '', 10);
+  const count = asked >= 1 ? Math.min(asked, keys.length) : Math.floor(keys.length / 2);
+  return keys.slice(-count);
+}
+
 const mask = (key) => `••••${key.slice(-4)}`;
 
 const utcDayKey = (ts) => new Date(ts).toISOString().slice(0, 10);

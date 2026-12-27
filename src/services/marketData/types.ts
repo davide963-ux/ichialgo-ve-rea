@@ -25,6 +25,8 @@ export interface Quote {
   receivedAt: number;
   /** false during weekend / holiday closures. null = unknown. */
   marketOpen: boolean | null;
+  /** True when this is the last scan's price, not a live one. */
+  delayed?: boolean;
 }
 
 export interface Candle {

@@ -1,6 +1,22 @@
 import { marketDataService } from '../services/marketData';
 import { useMarketStore } from '../state/marketStore';
 import { useNow } from '../hooks/useNow';
+import type { Quote } from '../services/marketData/types';
+
+/** When the oldest delayed price is from, or null when every price is live. */
+export function oldestDelayed(quotes: Pick<Quote, 'delayed' | 'timestamp'>[]): number | null {
+  const times = quotes.filter((q) => q.delayed).map((q) => q.timestamp);
+  return times.length > 0 ? Math.min(...times) : null;
+}
+
+export function delayedText(at: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  const age = minutes < 1 ? 'less than a minute' : minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  // The proxy refuses a copy older than 15 minutes while the market is open.
+  return minutes > 15
+    ? 'Prices are from the last scan before the market closed.'
+    : `Prices are from the last scan, ${age} ago. They update every 5 minutes for now.`;
+}
 
 /**
  * Explains non-healthy connection states and offers a retry.
@@ -14,6 +30,8 @@ export function ConnectionBanner() {
   const symbolErrors = useMarketStore((s) => s.symbolErrors);
   const nextRetryAt = useMarketStore((s) => s.nextRetryAt);
   const now = useNow();
+
+  const delayedAt = useMarketStore((s) => oldestDelayed(Object.values(s.quotes)));
 
   const badSymbols = Object.keys(symbolErrors);
   const retryIn = nextRetryAt ? Math.max(0, Math.ceil((nextRetryAt - now) / 1000)) : null;
@@ -46,11 +64,12 @@ export function ConnectionBanner() {
     );
   }
 
-  if (message || badSymbols.length) {
+  if (message || badSymbols.length || delayedAt !== null) {
     return (
       <div className="banner" role="status">
         <div className="banner-body">
           {message && <div>{message}</div>}
+          {delayedAt !== null && <div>{delayedText(delayedAt, now)}</div>}
           {badSymbols.length > 0 && (
             <div>
               Unavailable from {provider}: {badSymbols.map((s) => `${s} (${symbolErrors[s]})`).join(', ')}

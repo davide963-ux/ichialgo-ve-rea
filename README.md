@@ -49,6 +49,22 @@ One key per Twelve Data account; the numbering is the **failover order**. `TWELV
 (comma-separated) and a single `TWELVEDATA_API_KEY` also work and can be mixed — see
 `server/twelveDataKeyPool.mjs`.
 
+#### Visitors cannot spend the scanner's keys
+
+```mermaid
+flowchart LR
+    K1["first keys<br/>(4 of 7)"] --> Scan["scanner<br/>signals, Telegram, EA"]
+    K2["last keys<br/>(3 of 7)"] --> Web["website"]
+    Web --> CDN["one shared copy<br/>quotes 55 s, candles 115 s"] --> V["every visitor"]
+    Scan --> Snap[("price_snapshots<br/>every 5 min")]
+    Snap -. "when the website's keys are spent" .-> Web
+```
+
+The split is `websiteKeys()` in `server/twelveDataKeyPool.mjs`; `TWELVEDATA_WEBSITE_KEYS` sets how
+many the website gets. The CDN copy is per region, so visitors on two continents cost two copies.
+With its keys spent the site shows the last scan's prices (`server/priceBackup.mjs`) under a notice
+that says how old they are. That covers prices and the 30M and 1H charts, not 4H and 1D.
+
 #### The budget, and what more keys buy you
 
 Free Basic is **8 credits/min and 800 credits/day PER KEY**, and `/quote` costs **1 credit per
@@ -98,8 +114,8 @@ for the same quote in the same minute cost **one** credit between them, not one 
 
 | Shape | Default TTL | Env var | Why |
 |---|---|---|---|
-| `/quote` | 60 s | `TWELVEDATA_QUOTE_CACHE_MS` | prices move constantly |
-| `/time_series` | 15 min | `TWELVEDATA_SERIES_CACHE_MS` | a 1h/4h bar only changes when it closes |
+| `/quote` | 55 s | `TWELVEDATA_QUOTE_CACHE_MS` | prices move constantly |
+| `/time_series` | 115 s | `TWELVEDATA_SERIES_CACHE_MS` | the newest bar is still forming, and the chart draws it |
 
 Set either to `0` to disable that half — useful for ten minutes of debugging, expensive to leave
 off. Every response carries `X-TD-Cache: HIT|MISS`, so a credit question can be answered by
@@ -128,9 +144,8 @@ flowchart TD
 Errors are deliberately **not** cached. Caching one would turn a single bad minute into a whole
 TTL of bad minutes, and an error is exactly what a caller should be free to retry.
 
-Note the cache lives in the process, so on Vercel it is per warm instance and dies on a cold
-start. That makes it weaker there than it is under `npm start`, not broken: the polling loop the
-cache exists for hits the same warm instance repeatedly.
+That cache lives in one process, so on Vercel it is per warm instance. The CDN copy above is what
+covers the rest, and it only gets what is left of a response's life, so the two never add up.
 
 ### Chart candles come from Yahoo, for free
 

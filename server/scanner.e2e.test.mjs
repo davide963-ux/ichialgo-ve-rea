@@ -20,8 +20,8 @@
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { migrate, openTrades, putSetting, recentSignals, resetClient, setDriver } from './db.mjs';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { latestPrices, migrate, openTrades, putSetting, recentSignals, resetClient, setDriver } from './db.mjs';
 import { createSchemaPool, pgDriver } from './pgTestHarness.mjs';
 import { runScan } from './scanner.mjs';
 import { quietAt } from './settings.mjs';
@@ -211,6 +211,39 @@ run('runScan end to end', () => {
     }
     return total;
   };
+
+  it('keeps its candles as the website backup, overwriting the last copy', async () => {
+    window = { from: 0, to: 300 };
+    await runScan({ env });
+    window = { from: 10, to: 310 };
+    await runScan({ env });
+
+    const [row, ...rest] = await latestPrices(['EUR/USD', 'USD/JPY'], {}, env);
+    expect(rest).toEqual([]);
+    expect(row.timeframe).toBe('1H');
+    expect(row.candles).toHaveLength(300);
+    const last = candles[309];
+    expect(row.candles.at(-1)).toEqual([last.time, last.open, last.high, last.low, last.close]);
+    expect(Math.abs(Date.now() - row.fetchedAt)).toBeLessThan(60_000);
+
+    const [newest] = await latestPrices(['EUR/USD'], { bars: 1 }, env);
+    expect(newest.candles).toEqual([row.candles.at(-1)]);
+  });
+
+  it('still succeeds when the backup cannot be written', async () => {
+    window = { from: 0, to: 300 };
+    await pool.query('alter table price_snapshots rename to price_snapshots_gone');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const summary = await runScan({ env });
+      expect(summary.ok).toBe(true);
+      expect(summary.scanned).toBe(1);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('price snapshot'));
+    } finally {
+      log.mockRestore();
+      await pool.query('alter table price_snapshots_gone rename to price_snapshots');
+    }
+  });
 
   it('records signals, opens trades and logs the run', async () => {
     window = { from: 0, to: 300 };

@@ -31,7 +31,7 @@
  * "out of credits" with HTTP 200 + {status:"error",code:429}), which a stream
  * proxy cannot inspect — hence the explicit fetch below.
  */
-import { TwelveDataKeyPool, classifyResponse, readApiKeys } from './twelveDataKeyPool.mjs';
+import { TwelveDataKeyPool, classifyResponse, readApiKeys, websiteKeys } from './twelveDataKeyPool.mjs';
 import { createResponseCache } from './responseCache.mjs';
 import { validateTdRequest } from './tdValidate.mjs';
 import { YAHOO_REST_DEFAULT, YAHOO_UA, yahooUpstreamPath } from './yahoo.mjs';
@@ -40,37 +40,36 @@ const TD_MISSING =
   'Set TWELVEDATA_API_KEY (or TWELVEDATA_API_KEYS with several comma-separated keys) in .env, then restart the server.';
 
 /**
- * NOTHING HERE IS CACHED AT THE EDGE, AND THAT IS A DECISION.
+ * ONE COPY FOR EVERY VISITOR, AND NEVER AN OLD ONE.
  *
- * It was, for a day. `s-maxage` made repeats free: any number of visitors
- * cost the same as one, and twelve identical quote requests measured zero
- * credits against the pool. It worked exactly as intended and it was still
- * removed, because of what it cost on the other side.
+ * Without sharing, each open tab paid for its own prices: 7 credits a minute
+ * per person. `s-maxage` lets Vercel's CDN hand everyone near one region the
+ * same copy, so the cost follows the clock instead of the audience.
  *
- * The site is a live board. With the edge holding candles the chart was
- * served a bar 9.6 minutes old while the market had moved on, and a signal
- * could land in Telegram before the page it is supposed to illustrate
- * caught up. Prices that lag the broker make the whole thing look broken
- * even when every number in it is correct, and the operator's call was that
- * freshness is the product and credits are a bill: more keys are cheap, a
- * board nobody trusts is not.
+ * This was tried once before and removed, because the chart showed a bar 9.6
+ * minutes old. Two things did that, and neither is here:
  *
- * So every response is no-store and each visitor pays for their own view.
- * Cost now scales with the audience — about 8.5 credits a minute for each
- * person actively watching, roughly 510 an hour, so one free key's 800 a
- * day buys about an hour and a half of one viewer. Budget keys against
- * expected concurrent viewers, not against the number of pairs.
+ *  - Candles were kept for 15 minutes. Now it is just under two, which is how
+ *    often a page asks anyway.
+ *  - `stale-while-revalidate` served the expired copy again. Not used.
  *
- * The in-process cache stays. It is bounded by the TTLs below rather than
- * by anything a browser sees, and it collapses the requests that arrive
- * together on one warm instance, which is free.
+ * And the two caches must not add up: a copy that sat 50 seconds in this
+ * process may stay at the edge only for what is left of its life. That is
+ * what the age is for. Errors are never shared.
  */
+function shareFor(res, ttlMs, ageMs = 0) {
+  const seconds = Math.floor((ttlMs - ageMs) / 1000);
+  res.setHeader('Cache-Control', seconds >= 1 ? `public, max-age=0, s-maxage=${seconds}` : 'no-store');
+}
 
-function sendJson(res, status, body) {
+/** Backup prices are held briefly, so live ones return as soon as a key frees up. */
+const BACKUP_SHARE_MS = 30_000;
+
+function sendJson(res, status, body, shareMs = 0) {
   if (res.headersSent) return;
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.setHeader('Cache-Control', 'no-store');
+  shareFor(res, shareMs);
   res.end(JSON.stringify(body));
 }
 
@@ -116,24 +115,24 @@ export function readConfig(env) {
        * expensive to leave off.
        */
       /**
-       * Quotes. One minute, which is the browser's own poll interval: a
-       * lone viewer therefore gets a fresh reading every time, and the TTL
-       * only collapses the requests that arrive together. That is the
-       * trade the operator asked for — live prices, paid for in credits.
+       * Quotes. Just under a minute, the browser's own poll interval, so a
+       * lone viewer gets a fresh reading every time. At exactly a minute the
+       * next poll lands on the edge of expiry and can be handed the same
+       * price twice.
        */
-      quoteCacheMs: Math.max(0, Number(env.TWELVEDATA_QUOTE_CACHE_MS ?? 60_000) || 0),
+      quoteCacheMs: Math.max(0, Number(env.TWELVEDATA_QUOTE_CACHE_MS ?? 55_000) || 0),
       /**
        * Candles. Was fifteen minutes, on the reasoning that a closed bar
        * never changes — true, but the NEWEST bar is still forming and it is
        * the one the chart is drawing. Fifteen minutes of it meant the chart
        * showed a price the market had left behind.
        *
-       * Two minutes instead, which is exactly the client's own
+       * Just under two minutes instead, which is the client's own
        * candleRefreshMs, so the server never holds a bar longer than the
        * browser would have waited anyway and the cache costs no freshness
        * at all relative to what is actually asked for.
        */
-      seriesCacheMs: Math.max(0, Number(env.TWELVEDATA_SERIES_CACHE_MS ?? 120_000) || 0),
+      seriesCacheMs: Math.max(0, Number(env.TWELVEDATA_SERIES_CACHE_MS ?? 115_000) || 0),
     },
     yahoo: {
       // Override exists for local testing against a mock server only.
@@ -147,11 +146,12 @@ export function readConfig(env) {
   };
 }
 
-export function createMarketDataApi(env = process.env) {
+export function createMarketDataApi(env = process.env, { loadBackup } = {}) {
   const cfg = readConfig(env);
 
+  // The website's own keys. The scanner reads cfg.twelvedata.keys itself.
   const tdPool = new TwelveDataKeyPool({
-    keys: cfg.twelvedata.keys,
+    keys: websiteKeys(cfg.twelvedata.keys, env),
     perMinute: cfg.twelvedata.creditsPerMinute,
     perDay: cfg.twelvedata.creditsPerDay,
   });
@@ -172,6 +172,19 @@ export function createMarketDataApi(env = process.env) {
     seriesTtlMs: cfg.yahoo.cacheMs,
   });
 
+  const tdTtlFor = (path) => (path.startsWith('/quote') ? cfg.twelvedata.quoteCacheMs : cfg.twelvedata.seriesCacheMs);
+
+  /** The last scan's prices, or null. A broken backup must not hide the real error. */
+  async function backupFor(path) {
+    try {
+      const { backupBody } = await import('./priceBackup.mjs');
+      return await backupBody(path, env, loadBackup ? { load: loadBackup } : {});
+    } catch (err) {
+      console.error(`price backup: ${err?.message || err}`);
+      return null;
+    }
+  }
+
   /**
    * Twelve Data with key failover.
    *
@@ -179,7 +192,8 @@ export function createMarketDataApi(env = process.env) {
    *                           │                                  ├── 429/credits ─┐
    *                           │                                  └── 401/403 ─────┤ park key,
    *                           ├── #1 spent ─▶ key #2 ─▶ fetch ─▶ …                │ next key
-   *                           └── every key spent ─▶ 429 {message: "all N keys…"} ◀┘
+   *                           └── every key spent ─▶ the last scan's prices ◀─────┘
+   *                                                  └─ none ─▶ 429 {message: "all N keys…"}
    *
    * Non-credit errors (bad symbol, upstream 500) are forwarded untouched — they
    * would fail the same way on every key, so rotating would only burn credits.
@@ -202,7 +216,7 @@ export function createMarketDataApi(env = process.env) {
     // `serve` returns a cached payload, joins a request already upstream, or
     // runs the key-pool loop below exactly once.
     const tried = [];
-    const { payload, cached } = await tdCache.serve(path, async () => {
+    const { payload, cached, ageMs } = await tdCache.serve(path, async () => {
       for (let attempt = 0; attempt < tdPool.size; attempt++) {
         const lease = tdPool.acquire(cost);
         if (!lease) break;
@@ -251,9 +265,14 @@ export function createMarketDataApi(env = process.env) {
             contentType: upstream.headers.get('content-type') || 'application/json; charset=utf-8',
             text,
             keyIndex: lease.index,
+            // Twelve Data reports errors inside a 200, so status is not enough.
+            shareable: upstream.ok && verdict === 'ok',
           },
         };
       }
+
+      const backup = await backupFor(path);
+      if (backup) return { cacheable: false, payload: { kind: 'backup', body: backup } };
 
       const snapshot = tdPool.snapshot();
       return {
@@ -281,13 +300,23 @@ export function createMarketDataApi(env = process.env) {
 
     if (payload.kind === 'exhausted') {
       setPoolHeaders(res, tdPool);
-      res.setHeader('Retry-After', String(Math.ceil(payload.retryAfterMs / 1000)));
+      // At most a minute, even when the keys are out until midnight. The page
+      // pauses everything for this long, and one refused chart must not stop
+      // prices the backup can still serve. Asking again costs no credits.
+      res.setHeader('Retry-After', String(Math.min(60, Math.ceil(payload.retryAfterMs / 1000))));
       return sendJson(res, 429, payload.body);
     }
 
+    if (payload.kind === 'backup') {
+      setPoolHeaders(res, tdPool);
+      res.setHeader('X-TD-Cache', 'BACKUP');
+      return sendJson(res, 200, payload.body, BACKUP_SHARE_MS);
+    }
+
+    const good = payload.status >= 200 && payload.status < 300 && payload.shareable;
     res.statusCode = payload.status;
     res.setHeader('Content-Type', payload.contentType);
-    res.setHeader('Cache-Control', 'no-store');
+    shareFor(res, good ? tdTtlFor(path) : 0, ageMs);
     // Visible in devtools, so a credit question can be answered by looking
     // rather than guessing: HIT means this response cost nothing.
     res.setHeader('X-TD-Cache', cached ? 'HIT' : 'MISS');
