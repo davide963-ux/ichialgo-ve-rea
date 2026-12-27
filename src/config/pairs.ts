@@ -23,7 +23,7 @@ export function makePair(symbol: string): PairConfig {
  * USD/CAD went on 2026-12-03 and USD/CHF on 2026-12-10, each for the same
  * reason: it was the only pair in the red while every other pair made money.
  * USD/CAD lost 60.3 pips over 11 closed trades and USD/CHF 58.8 over 11.
- * CHF/JPY took USD/CHF's place and is the first pair here with no USD leg —
+ * CHF/JPY took USD/CHF's place and was the first pair here with no USD leg —
  * nothing needed changing for it, because makePair reads the quote currency,
  * so it is quoted to three decimals and the calculator prices it through
  * USD/JPY.
@@ -43,6 +43,10 @@ export function makePair(symbol: string): PairConfig {
  * makePair, and the scanner looks at every symbol holding an open position
  * rather than only the ones it scans, which is what stops a pair being
  * delisted out from under a live trade.
+ *
+ * CHF/JPY went on 2026-12-27, up 4.7 pips over 30 trades. Unlike the first two
+ * its rows were KEPT, on request: it is no longer scanned and has no page, and
+ * its past trades stay in the history and in every total. Do not delete them.
  */
 export const MAJOR_PAIRS: PairConfig[] = [
   'EUR/USD',
@@ -50,7 +54,6 @@ export const MAJOR_PAIRS: PairConfig[] = [
   'AUD/USD',
   'NZD/USD',
   'USD/JPY',
-  'CHF/JPY',
   'GBP/JPY',
   'AUD/JPY',
 ].map(makePair);
@@ -67,15 +70,15 @@ export const MAJOR_PAIRS: PairConfig[] = [
  *
  * The scanner makes one request per pair per run against the Twelve Data
  * key pool: six free keys at 8 credits a minute and 800 a day each, so 48 a
- * minute and 4800 a day. Eight pairs on the five-minute cron is about 2300
- * credits a day and eight in any one minute — inside both, with the daily
- * figure at roughly half. Another two pairs would still fit; a fourth pair
+ * minute and 4800 a day. Seven pairs on the five-minute cron is about 2000
+ * credits a day and seven in any one minute — inside both, with the daily
+ * figure at under half. Another two pairs would still fit; a fourth pair
  * added without checking would not necessarily.
  *
  * WHAT TO WATCH
  *
- * Half the book is now yen: USD/JPY, CHF/JPY, GBP/JPY, AUD/JPY. One move in
- * the yen can put four positions on the same side at once, which the
+ * Three of the seven are yen: USD/JPY, GBP/JPY, AUD/JPY. One move in the
+ * yen can put three positions on the same side at once, which the
  * one-trade-per-pair rule does nothing about — it caps exposure per pair,
  * not per currency. Worth watching in the session breakdown before adding
  * any more of them.
