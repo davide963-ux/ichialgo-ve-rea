@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { copyDatabase } from '../scripts/copy-database.mjs';
+import { comparable, copyDatabase } from '../scripts/copy-database.mjs';
 import { connect, databaseUrl, migrate, poolOptions, resetClient } from './db.mjs';
 
 const BASE = process.env.TEST_DATABASE_URL;
@@ -40,6 +40,9 @@ describe.skipIf(!BASE)('copying a database', () => {
       await admin.query(`drop database if exists ${n} with (force)`);
       await admin.query(`create database ${n}`);
     }
+    // Supabase's shipped setting: floats are stored whole and PRINTED to 15
+    // digits, so a comparison of printed values fails on identical rows.
+    await admin.query('alter database copytest_dst set extra_float_digits = 0');
   };
   beforeAll(() => {
     admin = new pg.Pool({ connectionString: BASE });
@@ -50,7 +53,7 @@ describe.skipIf(!BASE)('copying a database', () => {
     resetClient();
     const q = connect(from);
     await q.query(`insert into signals (id, strategy, symbol, timeframe, bar_time, detected_at, source, distance_pips, result)
-      select 'x' || g, 'ichimoku', 'EUR/USD', '30M', to_timestamp(g), now(), 'candle', 1.5, 'open'
+      select 'x' || g, 'ichimoku', 'EUR/USD', '30M', to_timestamp(g), now(), 'candle', 0.1::float8 + 0.2::float8 * g, 'open'
       from generate_series(1, 450) g`);
     await q.query(`update signals set checks = '[{"label":"čeku ☁ \\"q\\"","pass":null}]', targets = '[1.10151,1.2,0.1]' where id = 'x7'`);
     await q.query(`insert into scanner_runs (id, started_at, errors) overriding system value
@@ -75,6 +78,17 @@ describe.skipIf(!BASE)('copying a database', () => {
     await q.query(`update signals set result = 'sl' where id = 'x1'`);
     expect((await copyDatabase({ from, to, files, log: () => {} })).copied).toBe(false);
     expect((await q.query(`select result from signals where id = 'x1'`))[0].result).toBe('sl');
+  });
+
+  it('compares what is stored, so a float changed in its last digit is caught', async () => {
+    const [a, b] = await Promise.all(
+      [`0.1::float8 + 0.2::float8`, `0.3::float8`].map((v) =>
+        connect(to).query(`select ${v} as printed, float8send(${v})::text as stored`),
+      ),
+    );
+    expect(a[0].printed).toBe(b[0].printed);
+    expect(a[0].stored).not.toBe(b[0].stored);
+    expect(comparable('x', 'double precision')).toContain('float8send');
   });
 
   it('can be run again after dying part way', async () => {

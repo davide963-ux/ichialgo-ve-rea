@@ -24,15 +24,25 @@ const tablesOf = async (q) =>
 const columnsOf = async (q, table) =>
   (
     await q.query(
-      `select column_name from information_schema.columns
+      `select column_name, data_type from information_schema.columns
        where table_schema = 'public' and table_name = $1 and is_generated = 'NEVER' order by ordinal_position`,
       [table],
     )
-  ).map((r) => r.column_name);
+  ).map((r) => ({ name: r.column_name, type: r.data_type }));
+
+/**
+ * A column in a form that is equal only when the STORED value is equal.
+ *
+ * Supabase ships with extra_float_digits = 0, which prints a float to 15
+ * digits however many it holds, so identical rows on the two servers render
+ * as different text. The bytes do not depend on a display setting.
+ */
+export const comparable = (name, type) =>
+  type === 'double precision' || type === 'real' ? `float8send(${id(name)}::float8)::text as ${id(name)}` : id(name);
 
 /** Row count plus an order-independent hash of the contents. */
 async function fingerprint(q, table, cols) {
-  const list = cols.map(id).join(', ');
+  const list = cols.map((c) => comparable(c.name, c.type)).join(', ');
   // A server set to another time zone would render timestamps differently and
   // fail this check. That is the safe direction to be wrong in.
   const [r] = await q.query(
@@ -68,8 +78,8 @@ export async function copyDatabase({ from, to, files, log = console.log }) {
   const plan = [];
   for (const table of tables) {
     const cols = await columnsOf(src, table);
-    const have = new Set(await columnsOf(dst, table));
-    const lost = cols.filter((c) => !have.has(c));
+    const have = new Set((await columnsOf(dst, table)).map((c) => c.name));
+    const lost = cols.map((c) => c.name).filter((c) => !have.has(c));
     if (lost.length > 0) throw new Error(`${table}: target is missing ${lost.join(', ')}`);
     plan.push({ table, cols });
   }
@@ -79,7 +89,7 @@ export async function copyDatabase({ from, to, files, log = console.log }) {
 
   const counts = {};
   for (const { table, cols } of plan) {
-    const list = cols.map(id).join(', ');
+    const list = cols.map((c) => id(c.name)).join(', ');
     const t = `public.${id(table)}`;
     // Rows an interrupted attempt left behind. signals is known to be empty.
     if (table !== 'signals') await dst.query(`delete from ${t}`);
