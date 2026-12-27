@@ -1273,6 +1273,18 @@ select.input {
   color: var(--faint);
   font-size: var(--fs-xs);
 }
+/* Readable on purpose: a warning in the footer's faint grey is not a warning. */
+.risk-warning {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 16px var(--pad) 2px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+.risk-warning strong {
+  color: var(--warn);
+}
 .footer-inner {
   max-width: var(--max-w);
   margin: 0 auto;

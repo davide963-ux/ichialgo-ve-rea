@@ -9,10 +9,30 @@ import { describe, expect, it } from 'vitest';
 import appSrc from '../App.tsx?raw';
 import vercelJson from '../../vercel.json?raw';
 import indexHtml from '../../index.html?raw';
+import prerenderSrc from '../../scripts/prerender-seo.mjs?raw';
 import { MAJOR_PAIRS, PAIRS, slugToPair } from './pairs';
+import { RISK_WARNING, RISK_WARNING_TITLE } from './riskWarning';
 import { ADMIN, absoluteUrl, HOME, homeJsonLd, indexablePages, NOT_FOUND, pairSeo, SITE_URL } from './seo';
 
 const pages = indexablePages();
+
+/** A broker requirement, so losing it has to fail a test rather than a review. */
+describe('the risk warning', () => {
+  it('is in the footer every route shares, and in the pages served before any script runs', () => {
+    expect(appSrc).toContain('{RISK_WARNING_TITLE}:</strong> {RISK_WARNING}');
+    expect(prerenderSrc).toContain('esc(seo.RISK_WARNING)');
+    // Outside <Routes>, so no page can be without it.
+    expect(appSrc.indexOf('<Footer />')).toBeGreaterThan(appSrc.indexOf('</Routes>'));
+  });
+
+  it('says what a CFD risk warning has to say, and claims no loss percentage', () => {
+    expect(RISK_WARNING_TITLE).toBe('Risk warning');
+    for (const must of ['CFDs', 'high risk of losing money', 'leverage', 'afford to lose', 'not investment advice', 'Past performance']) {
+      expect(RISK_WARNING).toContain(must);
+    }
+    expect(RISK_WARNING).not.toContain('%');
+  });
+});
 
 describe('seo', () => {
   it('lists every pair the scanner trades, plus home, the strategy, history, equity and the calculator', () => {

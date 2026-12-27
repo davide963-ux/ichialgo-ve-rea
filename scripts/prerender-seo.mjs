@@ -107,7 +107,7 @@ function body(page) {
     `<div class="page-head"><div><h1>${esc(page.h1)}</h1>${text}</div></div>` +
     sections(page) +
     (page.index || page.path === null ? `<nav aria-label="Pages"><ul>${nav}</ul></nav>` : '') +
-    `</main></div>`
+    `</main><footer class="footer"><p class="risk-warning"><strong>${esc(seo.RISK_WARNING_TITLE)}:</strong> ${esc(seo.RISK_WARNING)}</p></footer></div>`
   );
 }
 

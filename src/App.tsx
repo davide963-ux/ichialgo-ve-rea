@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-r
 import { Navbar } from './components/Navbar';
 import { InstallPrompt } from './components/InstallPrompt';
 import { SocialLinks } from './components/SocialLinks';
+import { RISK_WARNING, RISK_WARNING_TITLE } from './config/riskWarning';
 import { DEFAULT_TIMEFRAME, isTimeframe } from './config/timeframes';
 import { useMarketDataConnection } from './hooks/useMarketData';
 import { useStrategyEngine } from './hooks/useSignals';
@@ -45,6 +46,9 @@ function Footer() {
   const provider = useMarketStore((s) => s.provider.label);
   return (
     <footer className="footer">
+      <p className="risk-warning">
+        <strong>{RISK_WARNING_TITLE}:</strong> {RISK_WARNING}
+      </p>
       <div className="footer-inner">
         <span>Ichialgo: live Forex market data + the Ichimoku system.</span>
         <span>Data: {provider}. Charts by TradingView Lightweight Charts.</span>

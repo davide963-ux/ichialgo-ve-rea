@@ -21,6 +21,7 @@
  * description of the page, not a separate text written for robots.
  */
 import { PAIRS, pairToSlug } from './pairs';
+export { RISK_WARNING, RISK_WARNING_TITLE } from './riskWarning';
 import { STRATEGY_FAQ, STRATEGY_SECTIONS, type Faq, type Section } from './strategyPage';
 
 export const SITE_URL = 'https://www.ichialgo.world';
