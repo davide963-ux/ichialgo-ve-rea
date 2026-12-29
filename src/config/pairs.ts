@@ -47,6 +47,7 @@ export function makePair(symbol: string): PairConfig {
  * CHF/JPY went on 2026-12-27, up 4.7 pips over 30 trades. Unlike the first two
  * its rows were KEPT, on request: it is no longer scanned and has no page, and
  * its past trades stay in the history and in every total. Do not delete them.
+ * GBP/JPY went on 2026-12-29 on the same terms, up 47.2 pips over 37 trades.
  */
 export const MAJOR_PAIRS: PairConfig[] = [
   'EUR/USD',
@@ -54,7 +55,6 @@ export const MAJOR_PAIRS: PairConfig[] = [
   'AUD/USD',
   'NZD/USD',
   'USD/JPY',
-  'GBP/JPY',
   'AUD/JPY',
 ].map(makePair);
 
@@ -70,15 +70,15 @@ export const MAJOR_PAIRS: PairConfig[] = [
  *
  * The scanner makes one request per pair per run against the Twelve Data
  * key pool: six free keys at 8 credits a minute and 800 a day each, so 48 a
- * minute and 4800 a day. Seven pairs on the five-minute cron is about 2000
- * credits a day and seven in any one minute — inside both, with the daily
- * figure at under half. Another two pairs would still fit; a fourth pair
+ * minute and 4800 a day. Six pairs on the five-minute cron is about 1700
+ * credits a day and six in any one minute — inside both, with the daily
+ * figure at about a third. Another two pairs would still fit; a fourth pair
  * added without checking would not necessarily.
  *
  * WHAT TO WATCH
  *
- * Three of the seven are yen: USD/JPY, GBP/JPY, AUD/JPY. One move in the
- * yen can put three positions on the same side at once, which the
+ * Two of the six are yen: USD/JPY and AUD/JPY. One move in the
+ * yen can put two positions on the same side at once, which the
  * one-trade-per-pair rule does nothing about — it caps exposure per pair,
  * not per currency. Worth watching in the session breakdown before adding
  * any more of them.

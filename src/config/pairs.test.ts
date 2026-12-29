@@ -19,7 +19,7 @@ import { PAIRS, getPair, isTraded, pairToSlug, slugToPair } from './pairs';
  * rather than only the ones it scans.
  */
 describe('a pair that has been dropped', () => {
-  const dropped = ['USD/CAD', 'USD/CHF', 'CHF/JPY'];
+  const dropped = ['USD/CAD', 'USD/CHF', 'CHF/JPY', 'GBP/JPY'];
 
   it('is out of the scanner', () => {
     const scanned = PAIRS.map((p) => p.symbol);
@@ -32,6 +32,7 @@ describe('a pair that has been dropped', () => {
     expect(slugToPair('USDCHF')).toBeUndefined();
     expect(slugToPair('USDCAD')).toBeUndefined();
     expect(slugToPair('CHFJPY')).toBeUndefined();
+    expect(slugToPair('GBPJPY')).toBeUndefined();
   });
 
   it('is still DESCRIBED correctly, which is what resolves an open trade on it', () => {
@@ -39,8 +40,9 @@ describe('a pair that has been dropped', () => {
     // position left open on a delisted pair can still be priced and closed.
     expect(getPair('USD/CHF')).toMatchObject({ base: 'USD', quote: 'CHF', digits: 5 });
     expect(getPair('USD/CAD')).toMatchObject({ base: 'USD', quote: 'CAD', digits: 5 });
-    // CHF/JPY's past trades are still shown, so its prices need yen decimals.
+    // The past trades of these two are still shown, so they need yen decimals.
     expect(getPair('CHF/JPY')).toMatchObject({ base: 'CHF', quote: 'JPY', digits: 3 });
+    expect(getPair('GBP/JPY')).toMatchObject({ base: 'GBP', quote: 'JPY', digits: 3 });
   });
 
   it('is not traded', () => {
@@ -60,11 +62,9 @@ describe('a pair that has been dropped', () => {
   });
 });
 
-describe('the yen crosses', () => {
-  const crosses = ['GBP/JPY', 'AUD/JPY'];
-
-  it('are scanned', () => {
-    for (const symbol of crosses) expect(PAIRS.map((p) => p.symbol)).toContain(symbol);
+describe('the yen cross', () => {
+  it('is scanned', () => {
+    expect(PAIRS.map((p) => p.symbol)).toContain('AUD/JPY');
   });
 
   /**
@@ -73,31 +73,30 @@ describe('the yen crosses', () => {
    * no code: get it wrong and every stop on the pair is out by a factor of
    * a hundred.
    */
-  it('are quoted like yen pairs, which nothing had to be told', () => {
-    expect(getPair('GBP/JPY')).toMatchObject({ base: 'GBP', quote: 'JPY', digits: 3 });
+  it('is quoted like a yen pair, which nothing had to be told', () => {
     expect(getPair('AUD/JPY')).toMatchObject({ base: 'AUD', quote: 'JPY', digits: 3 });
   });
 
   /**
    * A cross has no USD leg, so the calculator cannot read its pip value off
-   * the entry price — it converts through USD/<quote>. For both that
+   * the entry price — it converts through USD/<quote>. For AUD/JPY that
    * is USD/JPY, so USD/JPY has to stay scanned for the calculator to price
-   * any of them.
+   * it.
    */
-  it('can all be priced, because USD/JPY is still scanned', () => {
+  it('can be priced, because USD/JPY is still scanned', () => {
     expect(PAIRS.map((p) => p.symbol)).toContain('USD/JPY');
   });
 
-  it('did not bring USD/CHF back with them', () => {
+  it('did not bring USD/CHF back with it', () => {
     expect(PAIRS.map((p) => p.symbol)).not.toContain('USD/CHF');
   });
 });
 
 describe('the scanned universe', () => {
-  it('is the seven pairs, with no duplicates', () => {
+  it('is the six pairs, with no duplicates', () => {
     const scanned = PAIRS.map((p) => p.symbol);
-    expect(scanned).toHaveLength(7);
-    expect(new Set(scanned).size).toBe(7);
+    expect(scanned).toHaveLength(6);
+    expect(new Set(scanned).size).toBe(6);
   });
 
   /**
